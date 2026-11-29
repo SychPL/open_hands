@@ -63,15 +63,21 @@ pub struct Device {
     pub hello: Option<HelloInfo>,
     pub pinging: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
-    wd_ms: Arc<Mutex<u16>>,
+    /// (wd_ms, session) for the ping thread.
+    ping: Arc<Mutex<(u16, u16)>>,
 }
 
 impl Device {
     pub fn open(name: &str) -> Result<Device, Error> {
-        let mut port = serialport::new(name, 115_200)
+        let port = serialport::new(name, 115_200)
             .timeout(Duration::from_millis(20))
             .open()
             .map_err(|e| Error::Io(format!("{name}: {e}")))?;
+        Device::with_port(port)
+    }
+
+    /// A device on any port: the CDC port, or the firmware simulator in tests.
+    pub fn with_port(mut port: Box<dyn serialport::SerialPort>) -> Result<Device, Error> {
         port.write_data_terminal_ready(true).map_err(|e| Error::Io(e.to_string()))?;
         let reader = port.try_clone().map_err(|e| Error::Io(e.to_string()))?;
         let port = Arc::new(Mutex::new(port));
@@ -88,25 +94,25 @@ impl Device {
             hello: None,
             pinging: Arc::new(AtomicBool::new(false)),
             alive,
-            wd_ms: Arc::new(Mutex::new(1500)),
+            ping: Arc::new(Mutex::new((1500, 0))),
         };
         dev.spawn_pinger();
         Ok(dev)
     }
 
     fn spawn_pinger(&self) {
-        let (port, pinging, alive, wd) = (self.port.clone(), self.pinging.clone(), self.alive.clone(), self.wd_ms.clone());
+        let (port, pinging, alive, wd) = (self.port.clone(), self.pinging.clone(), self.alive.clone(), self.ping.clone());
         // the pinger has its own seq space at the top of the range; its replies are not awaited
         thread::spawn(move || {
             let mut seq: u16 = 0xF000;
             while alive.load(Ordering::Relaxed) {
-                let period = (*wd.lock().unwrap() / 4).max(50) as u64;
+                let period = (wd.lock().unwrap().0 / 4).max(50) as u64;
                 thread::sleep(Duration::from_millis(period));
                 if !pinging.load(Ordering::Relaxed) {
                     continue;
                 }
                 seq = if seq == 0xFFFF { 0xF000 } else { seq + 1 };
-                let session = PING_SESSION.lock().unwrap().unwrap_or(0);
+                let session = wd.lock().unwrap().1;
                 if let Ok(w) = Command::Ping.to_frame(session, seq).to_wire() {
                     let _ = port.lock().unwrap().write_all(&w);
                 }
@@ -178,8 +184,7 @@ impl Device {
             return Err(Error::Incompatible(info.proto));
         }
         self.session = info.session;
-        *PING_SESSION.lock().unwrap() = Some(info.session);
-        *self.wd_ms.lock().unwrap() = wd_ms;
+        *self.ping.lock().unwrap() = (wd_ms, info.session);
         self.seq.lock().unwrap().last_action = None;
         self.hello = Some(info.clone());
         self.pinging.store(true, Ordering::Relaxed);
@@ -216,9 +221,6 @@ impl Drop for Device {
         let _ = self.write(&Command::ReleaseAll.to_frame(self.session, 0xEFFF));
     }
 }
-
-/// Session used by the ping thread (one device per process in the CLI).
-static PING_SESSION: Mutex<Option<u16>> = Mutex::new(None);
 
 fn spawn_reader(
     mut port: Box<dyn serialport::SerialPort>,

@@ -1180,3 +1180,7 @@ impl Who {
         Who { control_id, request_id: None }
     }
 }
+
+#[cfg(test)]
+#[path = "dispatch_tests.rs"]
+mod tests;

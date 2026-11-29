@@ -6,6 +6,8 @@ mod keymap;
 mod leader;
 mod mcp;
 mod screen;
+#[cfg(test)]
+mod sim;
 mod win;
 
 use device::{find_port, Device, Error};

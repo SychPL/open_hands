@@ -1,0 +1,117 @@
+//! The dispatcher against the firmware simulator (SPEC 11.2). The guards read the real
+//! desktop: run with the desktop unlocked, a non-elevated window in front and no key held.
+
+use super::*;
+use crate::keymap::LSHIFT;
+use crate::sim::SimPort;
+
+const F24: u8 = 0x73;
+
+fn esp() -> (Arc<Esp>, SimPort) {
+    let port = SimPort::new();
+    let mut d = Device::with_port(Box::new(port.clone())).unwrap();
+    d.hello(WD_MS).unwrap();
+    let esp = Esp::new(None);
+    *esp.dev.lock().unwrap() = Some(Arc::new(d));
+    (Arc::new(esp), port)
+}
+
+fn call(esp: &Esp, conn: Conn, tool: &str, args: Value) -> Result<Value, Value> {
+    esp.call_tool(conn, tool, args, &Ctl::new())
+}
+
+fn begin(esp: &Esp, conn: Conn) -> String {
+    let r = call(esp, conn, "esp_control", json!({"operation": "begin", "task_id": format!("task {conn}")}));
+    r.unwrap()["control_id"].as_str().unwrap().to_string()
+}
+
+/// `tool` on a thread; returns its result and how long it took.
+fn spawn(esp: &Arc<Esp>, conn: Conn, tool: &'static str, args: Value, ctl: Arc<Ctl>) -> std::thread::JoinHandle<(Result<Value, Value>, Duration)> {
+    let esp = esp.clone();
+    std::thread::spawn(move || {
+        let t0 = Instant::now();
+        (esp.call_tool(conn, tool, args, &ctl), t0.elapsed())
+    })
+}
+
+#[test]
+fn lease_belongs_to_one_connection() {
+    let (esp, _) = esp();
+    let a = begin(&esp, 1);
+    let r = call(&esp, 2, "esp_control", json!({"operation": "begin", "task_id": "other"})).unwrap_err();
+    assert_eq!((&r["error"], &r["owner"]["task_id"]), (&json!("control_busy"), &json!("task 1")));
+    let r = call(&esp, 2, "esp_keys", json!({"combo": "f24", "control_id": a})).unwrap_err();
+    assert_eq!(r["error"], "control_busy");
+    call(&esp, 1, "esp_control", json!({"operation": "end", "control_id": a})).unwrap();
+    let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": a})).unwrap_err();
+    assert_eq!(r["error"], "control_lost");
+    let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": ""})).unwrap_err();
+    assert_eq!(r["error"], "control_required");
+}
+
+#[test]
+fn keys_run_once_per_request_id() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    port.clear();
+    let args = json!({"sequence": ["f24", "shift+f24"], "control_id": c, "request_id": "r1"});
+    let r1 = call(&esp, 1, "esp_keys", args.clone()).unwrap();
+    let r2 = call(&esp, 1, "esp_keys", args).unwrap();
+    assert_eq!(r1, r2);
+    let tap = |mods, key| Command::Tap { mods, key, hold_ms: 40 };
+    assert_eq!(port.sent(), vec![tap(0, F24), tap(LSHIFT, F24)]);
+}
+
+#[test]
+fn release_by_other_aborts_and_the_lease_stays() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    let t = spawn(&esp, 1, "esp_keys", json!({"combo": "f24", "hold_ms": 1500, "control_id": c}), Ctl::new());
+    std::thread::sleep(Duration::from_millis(200));
+    call(&esp, 2, "esp_release_all", json!({})).unwrap();
+    let (r, took) = t.join().unwrap();
+    assert_eq!(r.unwrap_err()["abort_reason"], "released_by_other");
+    assert!(took < Duration::from_millis(800), "{took:?}");
+    assert!(call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c})).is_ok());
+    assert_eq!(port.0.lock().unwrap().fw.keys, [0; 6]);
+}
+
+#[test]
+fn held_button_released_by_other_tells_the_owner_once() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    call(&esp, 1, "esp_button", json!({"button": "left", "state": "down", "control_id": c})).unwrap();
+    assert_eq!(port.0.lock().unwrap().fw.buttons, 1);
+    call(&esp, 2, "esp_release_all", json!({})).unwrap();
+    assert_eq!(port.0.lock().unwrap().fw.buttons, 0);
+    let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap_err();
+    assert_eq!((&r["error"], &r["reason"]), (&json!("held_input_released"), &json!("released_by_other")));
+    assert!(call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c})).is_ok());
+}
+
+#[test]
+fn cancel_aborts_only_its_own_call() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    let ctl = Ctl::new();
+    let t = spawn(&esp, 1, "esp_keys", json!({"combo": "f24", "hold_ms": 1500, "control_id": c}), ctl.clone());
+    std::thread::sleep(Duration::from_millis(200));
+    esp.interrupt(Some(&Ctl::new()), "cancelled"); // some other call: no effect
+    std::thread::sleep(Duration::from_millis(100));
+    esp.interrupt(Some(&ctl), "cancelled");
+    let (r, took) = t.join().unwrap();
+    assert_eq!(r.unwrap_err()["abort_reason"], "cancelled");
+    assert!((Duration::from_millis(250)..Duration::from_millis(900)).contains(&took), "{took:?}");
+    let sent = port.sent();
+    assert!(sent.contains(&Command::Abort) && sent.ends_with(&[Command::ReleaseAll]), "{sent:?}");
+}
+
+#[test]
+fn owner_disconnect_releases_then_frees_the_lease() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    call(&esp, 1, "esp_button", json!({"button": "left", "state": "down", "control_id": c})).unwrap();
+    esp.disconnect(1);
+    assert_eq!(port.0.lock().unwrap().fw.buttons, 0);
+    begin(&esp, 2);
+}
