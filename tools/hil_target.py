@@ -4,6 +4,7 @@ event it gets as one JSON line on stdout (screen coordinates in physical pixels)
     python tools/hil_target.py [x y w h]
 
 First line: {"ready": {"x": ..., "y": ..., "w": ..., "h": ...}} = the canvas on screen.
+Each line written to its stdin is shown in the window (instructions for a person).
 Close it by closing stdin or the window.
 """
 import ctypes, json, sys, threading, tkinter as tk
@@ -16,7 +17,8 @@ root.geometry(f"{w}x{h}+{x}+{y}")
 root.attributes("-topmost", True)
 c = tk.Canvas(root, width=w, height=h, bg="#203040", highlightthickness=0)
 c.pack(fill="both", expand=True)
-c.create_text(w // 2, h // 2, text="espmouse HIL target - do not touch", fill="white")
+msg = c.create_text(w // 2, h // 2, text="espmouse HIL target - do not touch", fill="white",
+                    font=("Segoe UI", 18, "bold"), width=w - 40, justify="center")
 
 
 def out(**ev):
@@ -44,7 +46,8 @@ def ready():
 
 
 def watch_stdin():
-    sys.stdin.read()
+    for line in sys.stdin:  # each line: text to show in the window
+        root.after(0, lambda t=line.strip(): c.itemconfigure(msg, text=t))
     root.after(0, root.destroy)
 
 

@@ -3,15 +3,17 @@ Jestes surowym recenzentem kodu. Projekt espmouse, kamien M3: aplikacja hosta w 
 Przeczytaj:
 - SPEC.md sekcje 5.5, 5.6, 6.2-6.5, 7.3, 7.4, 7.6, 8, 10, 12 i 15 (rejestr odrzuconych znalezisk - nie zglaszaj ich ponownie),
 - host/espmouse/src/dispatch.rs (lease, straznicy, abort przez Ctl, held_input_released, narzedzia),
-- host/espmouse/src/mcp.rs (front rmcp, anulowanie MCP), win.rs (Win32: pulpit, integrity level, GetAsyncKeyState, WinEvent hooki, Raw Input), keymap.rs, screen.rs, device.rs,
+- host/espmouse/src/leader.rs (elekcja lidera: plik blokady, named pipe z DACL, weryfikacja SID serwera, protokol JSON w liniach) i mcp.rs (front rmcp: lider albo klient pipe'a, ponowna elekcja, anulowanie MCP), win.rs (Win32: pulpit, integrity level, GetAsyncKeyState, WinEvent hooki, Raw Input), keymap.rs, screen.rs, device.rs,
 - host/proto/src/cmd.rs (komendy, limity) - tylko jako odniesienie.
 
-Na sprzecie przechodzi tools/hil_m3.py (20/20: kliki, drag, scroll, button, keys, user_input_active, anulowanie MCP, max hold -> held_input_released) i tools/mcp_e2e.py (ruchy 0 px). Nie byly jeszcze testowane na sprzecie: prompt UAC (secure desktop), okno administratora (elevated_foreground), fizyczna mysz w trakcie akcji (Raw Input user_interrupt).
+Na sprzecie przechodza: tools/hil_m3.py --long (25/25: kliki, drag, scroll, button, keys, user_input_active, anulowanie MCP, max hold -> held_input_released, request_id, plik kalibracji), tools/leader_e2e.py (17/17: trzy procesy, lease miedzy procesami, release przez innego klienta, zabicie lidera w trakcie akcji, ponowna elekcja) i tools/mcp_e2e.py (ruchy 0 px). Nie byly jeszcze testowane na sprzecie: prompt UAC (secure desktop), okno administratora (elevated_foreground), fizyczna mysz w trakcie akcji (Raw Input user_interrupt).
 
-Poza zakresem tej rundy (kolejne przekroje M3 albo M4 - nie zglaszaj braku): elekcja lidera i named pipe, request_id, zapis kalibracji do pliku, regulator wzgledny poza zasiegiem abs, esp_type, esp_screenshot, esp_input_status, audit log, config.toml.
+To jest runda r2. Twoje znaleziska z r1 sa w .specs/review/codex-m3-r1.md (wszystkie uznane i poprawione w commicie 15f9406). Najpierw sprawdz, czy sa zamkniete, potem szukaj nowych problemow, takze w leader.rs.
+
+Poza zakresem tej rundy (M4 albo pozniej - nie zglaszaj braku): komendy CLI przez lidera, regulator wzgledny poza zasiegiem abs, esp_type, esp_screenshot, esp_input_status, audit log, config.toml.
 
 Szukaj TYLKO realnych bledow:
-1. wyscigow miedzy watkiem straznikow (hooki, Raw Input), anulowaniem MCP, esp_release_all i biezaca akcja (Esp.running, Esp.act, Ctl, State.held/note, osobne watki z ABORT/RELEASE_ALL), ktore moga zostawic wcisniety przycisk/klawisz, przerwac nie ta akcje, zgubic held_input_released, zakleszczyc albo zglosic sukces akcji, ktora zostala przerwana;
+1. wyscigow miedzy polaczeniami pipe'a, ponowna elekcja i zamknieciem polaczenia (lease, receipts, release), oraz miedzy watkiem straznikow (hooki, Raw Input), anulowaniem MCP, esp_release_all i biezaca akcja (Esp.running, Esp.act, Ctl, State.held/note, osobne watki z ABORT/RELEASE_ALL), ktore moga zostawic wcisniety przycisk/klawisz, przerwac nie ta akcje, zgubic held_input_released, zakleszczyc albo zglosic sukces akcji, ktora zostala przerwana;
 2. niezgodnosci ze SPEC (7.3 lease i straznicy, 8 reguly drag/scroll/click/button_held, 10 kody bledow, 6.5 uncertain);
 3. bledow uzycia Win32 (Raw Input z RIDEV_INPUTSINK na oknie message-only, WinEvent out-of-context, GetAsyncKeyState z procesu w tle, integrity level, OpenInputDesktop, VkKeyScanExW/MapVirtualKeyExW) i tokio/rmcp (blokowanie runtime, spawn_blocking, CancellationToken);
 4. sytuacji, w ktorych przycisk albo klawisz zostaje wcisniety po zakonczeniu wywolania narzedzia, albo akcja wykonuje sie mimo ze straznik powinien ja zablokowac.

@@ -96,7 +96,11 @@ def run(t, a, procs):
     check("C moves through B, 0 px", not err and r["residual"] == {"dx": 0, "dy": 0}, r)
     c.close()
     procs.remove(c)
-    r, err, _ = b.tool("esp_control", operation="begin", task_id="B again")
+    for _ in range(20):  # the leader notices the closed pipe, releases, then frees the lease
+        r, err, _ = b.tool("esp_control", operation="begin", task_id="B again")
+        if not err:
+            break
+        time.sleep(0.05)
     check("C's connection closed -> its lease is gone, B can begin", not err, r)
     b.tool("esp_control", operation="end", control_id=r.get("control_id"))
 

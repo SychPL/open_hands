@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows_sys::core::BOOL;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows_sys::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
@@ -195,6 +195,14 @@ pub enum Guard {
 
 static GUARD: OnceLock<Box<dyn Fn(Guard) + Send + Sync>> = OnceLock::new();
 
+/// Guard trace on stderr when ESPMOUSE_GUARD_LOG is set (HIL debugging).
+fn log(a: std::fmt::Arguments) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("ESPMOUSE_GUARD_LOG").is_some()) {
+        eprintln!("[guard] {a}");
+    }
+}
+
 /// Start the guard thread (once per process): WinEvent hooks for desktop switch and foreground
 /// change, Raw Input sink for mice and keyboards. `on` runs on that thread and must be quick.
 pub fn start_guards(on: impl Fn(Guard) + Send + Sync + 'static) {
@@ -212,7 +220,8 @@ pub fn start_guards(on: impl Fn(Guard) + Send + Sync + 'static) {
         let hwnd = CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
         let dev = |usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
         let rid = [dev(2), dev(6)]; // generic desktop mouse, keyboard
-        RegisterRawInputDevices(rid.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32);
+        let ok = RegisterRawInputDevices(rid.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32);
+        log(format_args!("guard window {hwnd:?}, raw input registered: {ok} (error {})", GetLastError()));
         for ev in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DESKTOPSWITCH] {
             SetWinEventHook(ev, ev, std::ptr::null_mut(), Some(guard_winevent), 0, 0, WINEVENT_OUTOFCONTEXT);
         }
@@ -242,7 +251,9 @@ fn is_espmouse(h: HANDLE) -> bool {
             let mut n = buf.len() as u32;
             let got = unsafe { GetRawInputDeviceInfoW(h, RIDI_DEVICENAME, buf.as_mut_ptr().cast(), &mut n) };
             let name = String::from_utf16_lossy(&buf[..(got as usize).min(buf.len())]).to_uppercase();
-            name.contains(&format!("VID_{:04X}&PID_{:04X}", crate::device::VID, crate::device::PID))
+            let ours = name.contains(&format!("VID_{:04X}&PID_{:04X}", crate::device::VID, crate::device::PID));
+            log(format_args!("raw input device {h:?} = {name} (espmouse: {ours})"));
+            ours
         })
     })
 }
@@ -252,6 +263,7 @@ unsafe extern "system" fn guard_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
         let mut hdr: RAWINPUTHEADER = unsafe { std::mem::zeroed() };
         let mut size = size_of::<RAWINPUTHEADER>() as u32;
         let got = unsafe { GetRawInputData(l as HRAWINPUT, RID_HEADER, (&mut hdr as *mut RAWINPUTHEADER).cast(), &mut size, size) };
+        log(format_args!("WM_INPUT type {} device {:?}", hdr.dwType, hdr.hDevice));
         if got != u32::MAX && !hdr.hDevice.is_null() && !is_espmouse(hdr.hDevice) {
             if let Some(on) = GUARD.get() {
                 on(Guard::UserInput);

@@ -123,6 +123,7 @@ async fn serve_conn(esp: Arc<Esp>, pipe: NamedPipeServer, conn: Conn) {
         }
     });
     let calls: Arc<Mutex<HashMap<u64, Arc<Ctl>>>> = Arc::default();
+    let mut tasks = tokio::task::JoinSet::new();
     let mut lines = BufReader::new(rd).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { break };
@@ -136,7 +137,7 @@ async fn serve_conn(esp: Arc<Esp>, pipe: NamedPipeServer, conn: Conn) {
         let ctl = Ctl::new();
         calls.lock().unwrap().insert(id, ctl.clone());
         let (esp, calls, tx, args) = (esp.clone(), calls.clone(), tx.clone(), msg["args"].clone());
-        tokio::task::spawn_blocking(move || {
+        tasks.spawn_blocking(move || {
             let r = esp.call_tool(conn, &tool, args, &ctl);
             calls.lock().unwrap().remove(&id);
             let (ok, result) = match r {
@@ -146,7 +147,9 @@ async fn serve_conn(esp: Arc<Esp>, pipe: NamedPipeServer, conn: Conn) {
             let _ = tx.send(json!({"id": id, "ok": ok, "result": result}).to_string() + "\n");
         });
     }
-    esp.disconnect(conn);
+    // calls still running may grant a lease to this connection: disconnect after them
+    while tasks.join_next().await.is_some() {}
+    let _ = tokio::task::spawn_blocking(move || esp.disconnect(conn)).await;
     drop(tx);
     let _ = writer.await;
 }

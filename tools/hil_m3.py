@@ -66,7 +66,7 @@ class Mcp:
 class Target:
     def __init__(self):
         self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "hil_target.py")], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, text=True, encoding="utf-8")
         self.q = queue.Queue()
         threading.Thread(target=lambda: [self.q.put(json.loads(l)) for l in self.p.stdout], daemon=True).start()
         self.rect = self.q.get(timeout=10)["ready"]
@@ -83,6 +83,10 @@ class Target:
         else:
             self.close()
             sys.exit("the HIL target window is not under its own centre; not clicking anything")
+
+    def show(self, text):
+        self.p.stdin.write(" ".join(text.splitlines()) + "\n")
+        self.p.stdin.flush()
 
     def events(self, settle=0.25):
         time.sleep(settle)

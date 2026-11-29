@@ -357,14 +357,15 @@ impl Esp {
     /// abort it. Between calls, while the owner holds a button: release it and tell the owner.
     pub fn on_guard(&self, g: Guard) {
         let run = self.running.lock().unwrap();
-        if run.is_some() {
+        if let Some(c) = run.clone() {
             drop(run);
-            match g {
-                Guard::Foreground if !win::foreground_elevated() => {}
-                Guard::Foreground => self.interrupt(None, "elevated_foreground"),
-                Guard::DesktopSwitch => self.interrupt(None, "secure_desktop"),
-                Guard::UserInput => self.interrupt(None, "user_interrupt"),
-            }
+            let why = match g {
+                Guard::Foreground if !win::foreground_elevated() => return,
+                Guard::Foreground => "elevated_foreground",
+                Guard::DesktopSwitch => "secure_desktop",
+                Guard::UserInput => "user_interrupt",
+            };
+            self.interrupt(Some(&c), why); // this action only, even if the next one started meanwhile
             return;
         }
         let note: fn(u8) -> Fail = match g {
@@ -381,10 +382,12 @@ impl Esp {
         st.note = Some(note(st.held));
         st.held = 0;
         drop(st);
-        drop(run);
+        // released while `running` is still locked: no action starts before the release, so
+        // it cannot undo a press made after the owner got the note (a rare, short wait here)
         if let Some(d) = self.dev.lock().unwrap().clone() {
-            std::thread::spawn(move || d.call(&Command::ReleaseAll)); // the note path releases too
+            let _ = d.call(&Command::ReleaseAll);
         }
+        drop(run);
     }
 
     /// Checks before every input action (SPEC 7.3): input desktop, foreground integrity
@@ -680,6 +683,9 @@ impl Esp {
             "esp_control" => arg(args).and_then(|a: ControlArgs| {
                 // end waits for the running action, so a button it presses cannot outlive the lease
                 let _one = (a.operation == Operation::End).then(|| self.act.lock().unwrap());
+                if let Some(why) = ctl.get() {
+                    return Err(aborted(why)); // cancelled before it ran: no lease nobody will see
+                }
                 self.control(conn, a)
             }),
             "esp_move" => arg(args).and_then(|a: MoveArgs| {
@@ -938,35 +944,36 @@ impl Esp {
 
     /// A client connection closed (SPEC 7.3): its receipts go; when it owned the lease, the
     /// lease ends, its action is aborted and everything is released.
-    pub fn disconnect(self: &Arc<Self>, conn: Conn) {
-        let mut st = self.st.lock().unwrap();
-        st.receipts.retain(|(c, _), _| *c != conn);
-        if !st.lease.as_ref().is_some_and(|l| l.conn == conn) {
-            return;
+    /// Blocking: the release is done before the lease is free for anyone else.
+    pub fn disconnect(&self, conn: Conn) {
+        {
+            let mut st = self.st.lock().unwrap();
+            st.receipts.retain(|(c, _), _| *c != conn);
+            if !st.lease.as_ref().is_some_and(|l| l.conn == conn) {
+                return;
+            }
         }
+        self.interrupt(None, "disconnected"); // only the owner runs input actions
+        let _one = self.act.lock().unwrap(); // after the aborted action ends
+        if let Some(d) = self.dev.lock().unwrap().clone() {
+            let _ = d.call(&Command::ReleaseAll);
+        }
+        let mut st = self.st.lock().unwrap();
         st.lease = None;
         st.held = 0;
-        drop(st);
-        self.interrupt(None, "disconnected");
-        let me = self.clone();
-        std::thread::spawn(move || {
-            let _one = me.act.lock().unwrap(); // after the aborted action ends
-            let d = me.dev.lock().unwrap().clone();
-            if let Some(d) = d {
-                let _ = d.call(&Command::ReleaseAll);
-            }
-        });
     }
 
     /// Always allowed, for anyone (SPEC 7.3): ABORT + RELEASE_ALL; the lease stays.
     fn release_all(&self, conn: Conn) -> Result<Value, Fail> {
-        let owner = self.st.lock().unwrap().lease.as_ref().map(|l| l.conn);
-        let by_owner = owner.is_none_or(|o| o == conn);
-        self.interrupt(None, if by_owner { "released" } else { "released_by_other" });
+        let by_owner = |me: &Self| me.st.lock().unwrap().lease.as_ref().is_none_or(|l| l.conn == conn);
+        self.interrupt(None, if by_owner(self) { "released" } else { "released_by_other" });
         let d = self.device()?;
-        let _ = self.call(&d, &Command::Abort);
+        let _ = self.call(&d, &Command::Abort); // at once, without waiting for anything
+        // then serialized with the actions: what an action presses after this point is its
+        // own, and the held state below matches what was really released
+        let _one = self.act.lock().unwrap();
         self.call(&d, &Command::ReleaseAll)?;
-        if by_owner {
+        if by_owner(self) {
             self.st.lock().unwrap().held = 0;
         } else {
             self.held_lost("released_by_other");
