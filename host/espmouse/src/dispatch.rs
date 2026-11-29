@@ -523,6 +523,7 @@ impl Esp {
         let d = self.device()?;
         self.note_events(&d);
         let t0 = Instant::now();
+        let fg_before = win::foreground_info();
         *self.running.lock().unwrap() = Some(ctl.clone()); // before the note: see on_guard
         let note = self.st.lock().unwrap().note.take();
         let mut r = match note {
@@ -571,6 +572,7 @@ impl Esp {
         match &mut r {
             Ok(v) | Err(Fail(v)) => {
                 v["device"] = info;
+                v["foreground_before"] = json!(fg_before);
                 if cfg.allow_secure_desktop || cfg.allow_elevated_foreground {
                     v["guards_degraded"] = json!(true); // SPEC 7.3: a guard is switched off in config.toml
                 }
@@ -700,6 +702,7 @@ impl Esp {
             "residual": {"dx": dx, "dy": dy},
             "positioning": "absolute",
             "reachable_rect": c.reach,
+            "window_under_cursor": win::window_at(after.0, after.1),
             "effect_confirmed": false,
             "hint": RECEIPT_HINT,
         });
@@ -850,9 +853,9 @@ impl Esp {
         let mut v = match (a.x, a.y) {
             (Some(x), Some(y)) => self.move_to(d, "click", x, y, tolerance(a.tolerance_px))?,
             (None, None) => {
-                let p = xy(win::cursor());
-                json!({"outcome": "completed", "action": "click", "cursor_before": p, "cursor_after": p,
-                       "effect_confirmed": false, "hint": RECEIPT_HINT})
+                let c = win::cursor();
+                json!({"outcome": "completed", "action": "click", "cursor_before": xy(c), "cursor_after": xy(c),
+                       "window_under_cursor": win::window_at(c.0, c.1), "effect_confirmed": false, "hint": RECEIPT_HINT})
             }
             _ => return Err(fail("bad_args", "give both x and y or neither", false)),
         };

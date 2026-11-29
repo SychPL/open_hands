@@ -159,3 +159,11 @@ fn screenshot_coordinates_for_another_display_layout_do_not_run() {
     let r = call(&esp, 1, "esp_move", json!({"x": 1, "y": 1, "coords": "screenshot", "control_id": c})).unwrap_err();
     assert_eq!(r["error"], "bad_args", "the leader never takes untranslated screenshot coordinates");
 }
+
+#[test]
+fn receipts_name_the_foreground_window() {
+    let (esp, _) = esp();
+    let c = begin(&esp, 1);
+    let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap();
+    assert_eq!(r["foreground_before"], json!(win::foreground_info()));
+}

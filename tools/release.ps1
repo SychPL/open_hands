@@ -1,6 +1,6 @@
 #Requires -Version 7
 # Release bundle (SPEC 13 M4): dist\espmouse-<version>\ with
-#   espmouse.exe                    host (cargo build --release)
+#   espmouse.exe, README.md         host (cargo build --release) and its manual
 #   firmware\*.bin + manifest.json  firmware parts at their offsets, for ESP Web Tools
 #   firmware\flash.txt              the same as an esptool command line
 # and a zip next to it. The firmware is taken from firmware\build (run firmware\build.ps1 first).
@@ -20,6 +20,7 @@ $out = Join-Path $root "dist\espmouse-$version"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force (Join-Path $out 'firmware') | Out-Null
 Copy-Item (Join-Path $root 'host\target\release\espmouse.exe') $out
+Copy-Item (Join-Path $root 'README.md') $out
 
 $parts = @()
 $flash = @()

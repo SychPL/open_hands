@@ -34,8 +34,8 @@ use windows_sys::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIDI_DEVICENAME, RID_HEADER,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowRect,
-    GetWindowTextW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GetWindowRect, GetWindowTextW, WindowFromPoint, GA_ROOT,
     GetSystemMetrics, GetWindowThreadProcessId, RegisterClassW, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND,
     HWND_MESSAGE, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     WINEVENT_OUTOFCONTEXT, WM_INPUT, WNDCLASSW,
@@ -174,8 +174,16 @@ pub fn foreground_elevated() -> bool {
 
 /// Foreground window: pid, exe name, title and rect (physical px); None when there is none.
 pub fn foreground_info() -> Option<serde_json::Value> {
+    window_info(unsafe { GetForegroundWindow() })
+}
+
+/// Top-level window under a screen point (receipt `window_under_cursor`).
+pub fn window_at(x: i32, y: i32) -> Option<serde_json::Value> {
+    window_info(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) })
+}
+
+fn window_info(hwnd: HWND) -> Option<serde_json::Value> {
     unsafe {
-        let hwnd = GetForegroundWindow();
         if hwnd.is_null() {
             return None;
         }
