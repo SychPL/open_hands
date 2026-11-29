@@ -678,18 +678,23 @@ impl Esp {
 
     /// `move_to` that also returns the calibration and the HID position that hit the target.
     fn move_hid(&self, d: &Device, action: &str, x: i32, y: i32, tol: i32) -> Result<(Value, Calib, Hid), Fail> {
-        // screenshot coordinates: still the monitor layout they were translated for
-        if let Some(c) = self.running.lock().unwrap().clone() {
-            display_unchanged(&c)?;
+        // screenshot coordinates: the calibration used must be for the monitor layout they
+        // were translated for, also when the layout changes while this call waits or measures
+        let ctl = self.running.lock().unwrap().clone();
+        let same_layout = |c: &Calib| ctl.as_ref().map_or(Ok(()), |k| display_unchanged(k, &c.monitors));
+        if let Some(k) = &ctl {
+            display_unchanged(k, &win::monitors())?; // before anything moves (a calibration would)
         }
         let before = win::cursor();
         let mut c = self.calib(d, false)?;
+        same_layout(&c)?;
         let mut shot = self.goto(d, &c, x, y)?;
         if !c.verified {
             // a saved or pre-reconnect mapping must hit on the first report; the corrections
             // would hide a stale one
             if shot.first_miss > 1 {
                 c = self.calib(d, true)?;
+                same_layout(&c)?;
                 shot = self.goto(d, &c, x, y)?;
             } else if let Some(cur) = &mut self.st.lock().unwrap().calib {
                 cur.verified = true;
@@ -917,6 +922,7 @@ impl Esp {
         let (dx, dy) = (after.0 - a.to_x, after.1 - a.to_y);
         v["target"] = json!({"from": xy((a.from_x, a.from_y)), "to": xy((a.to_x, a.to_y)), "coords": "screen"});
         v["cursor_after"] = xy(after);
+        v["window_under_cursor"] = json!(win::window_at(after.0, after.1));
         v["residual"] = json!({"dx": dx, "dy": dy});
         v["button"] = json!(BUTTON_NAMES[button as usize - 1]);
         if dx.abs() > tol || dy.abs() > tol {
@@ -1137,11 +1143,12 @@ impl Esp {
 }
 
 /// Screenshot coordinates (translated by the MCP front) need the monitor layout of the
-/// screenshot: checked right before the move, after the call waited for its turn (SPEC 7.5).
-fn display_unchanged(ctl: &Ctl) -> Result<(), Fail> {
+/// screenshot: `monitors` (those of the calibration in use) must be that layout (SPEC 7.5).
+fn display_unchanged(ctl: &Ctl, monitors: &[Monitor]) -> Result<(), Fail> {
     match ctl.display.lock().unwrap().as_deref() {
-        Some(g) if g != crate::shot::display_generation() => Err(fail("stale_screenshot", "the display layout changed since the screenshot", false)
-            .hint("Take a new screenshot.")),
+        Some(g) if g != crate::shot::generation(monitors) => {
+            Err(fail("stale_screenshot", "the display layout changed since the screenshot", false).hint("Take a new screenshot."))
+        }
         _ => Ok(()),
     }
 }

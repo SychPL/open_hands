@@ -62,7 +62,7 @@ pub fn path() -> std::path::PathBuf {
 }
 
 /// ESPMOUSE_* variables that are not configuration keys.
-const OTHER_VARS: [&str; 3] = ["ESPMOUSE_GUARD_LOG", "ESPMOUSE_FUZZ_SECS", "ESPMOUSE_FUZZ_SEED"];
+const OTHER_VARS: [&str; 4] = ["ESPMOUSE_GUARD_LOG", "ESPMOUSE_FUZZ_SECS", "ESPMOUSE_FUZZ_SEED", "ESPMOUSE_ESPTOOL_DIR"];
 
 /// Parse a file's text and the overrides `env(KEY)`; `vars` are the names of all ESPMOUSE_*
 /// variables set, so that a misspelt one is an error too. Err names what is wrong.

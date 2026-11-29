@@ -54,15 +54,16 @@ struct Shot {
 #[derive(Default)]
 pub struct Shots(Mutex<VecDeque<Shot>>);
 
-fn generation(m: &[Monitor]) -> u64 {
+/// Fingerprint of a monitor layout (`display_generation` of a screenshot).
+pub fn generation(m: &[Monitor]) -> String {
     let mut h = DefaultHasher::new();
     m.hash(&mut h);
-    h.finish()
+    format!("{:016x}", h.finish())
 }
 
-/// Fingerprint of the current monitor layout (`display_generation` of a screenshot).
+#[cfg(test)]
 pub fn display_generation() -> String {
-    format!("{:016x}", generation(&win::monitors()))
+    generation(&win::monitors())
 }
 
 impl Shots {
@@ -103,7 +104,7 @@ impl Shots {
         let bgra = grab(area, w, h).ok_or_else(|| fail("device_error", "screen capture failed", true))?;
         let format = a.format.unwrap_or(Format::Jpeg);
         let (bytes, mime) = encode(&bgra, w as u32, h as u32, format, quality)?;
-        let id = format!("s{:x}", generation(&monitors) ^ rand());
+        let id = format!("s{:016x}", rand());
         let v = json!({
             "screenshot_id": id,
             "origin_x": area.x,
@@ -111,7 +112,7 @@ impl Shots {
             "scale": scale,
             "width": w,
             "height": h,
-            "display_generation": format!("{:016x}", generation(&monitors)),
+            "display_generation": generation(&monitors),
             "hint": "Pass coords \"screenshot\" and this screenshot_id to position tools to use image pixels.",
         });
         let mut q = self.0.lock().unwrap();
@@ -157,7 +158,7 @@ impl Shots {
         o.remove("coords");
         o.remove("screenshot_id");
         // the leader checks it again right before the action, after any wait for its turn
-        o.insert("display_check".into(), json!(format!("{:016x}", generation(&s.monitors))));
+        o.insert("display_check".into(), json!(generation(&s.monitors)));
         Ok(Some(aimed))
     }
 }
