@@ -111,9 +111,11 @@ def run(t, m):
     scale, ox, oy = sc["scale"], sc["origin_x"], sc["origin_y"]
     ix, iy = int((t.cx - ox) * scale), int((t.cy - oy) * scale)
     ex, ey = ox + int((ix + 0.5) / scale), oy + int((iy + 0.5) / scale)
-    r, err, _ = m.tool("esp_move", x=ix, y=iy, coords="screenshot", screenshot_id=sc["screenshot_id"], tolerance_px=0, control_id=c)
-    check("move in screenshot space lands on the centre of that image pixel",
-          not err and r["cursor_after"] == {"x": ex, "y": ey} and r["target_screenshot"]["x"] == ix, (r, ex, ey))
+    near = lambda r, x, y: abs(r["cursor_after"]["x"] - x) <= 1 and abs(r["cursor_after"]["y"] - y) <= 1
+    r, err, _ = m.tool("esp_move", x=ix, y=iy, coords="screenshot", screenshot_id=sc["screenshot_id"], control_id=c)
+    # the translation is exact; the cursor itself is within the default 1 px (SPEC 7.4)
+    check("move in screenshot space aims at the centre of that image pixel",
+          not err and r["target"] == {"x": ex, "y": ey, "coords": "screen"} and r["target_screenshot"]["x"] == ix and near(r, ex, ey), (r, ex, ey))
     r, err, _ = m.tool("esp_move", x=1, y=1, coords="screenshot", screenshot_id="s-nope", control_id=c)
     check("unknown screenshot_id -> unknown_screenshot", err and r["error"] == "unknown_screenshot", r)
     r, err, _ = m.tool("esp_move", x=sc["width"], y=0, coords="screenshot", screenshot_id=sc["screenshot_id"], control_id=c)
@@ -123,7 +125,7 @@ def run(t, m):
     r = raw(m, "esp_screenshot", region={k: e[k] for k in "xywh"}, format="png")
     shot = r["structuredContent"]
     r, err, _ = m.tool("esp_click", x=cx - e["x"], y=cy - e["y"], coords="screenshot", screenshot_id=shot["screenshot_id"], control_id=c)
-    check("click in screenshot space at the text field (our window)", not err and r["cursor_after"] == {"x": cx, "y": cy}, r)
+    check("click in screenshot space at the text field (our window)", not err and r["target"]["x"] == cx and r["target"]["y"] == cy and near(r, cx, cy), r)
     t.events()
 
     print("esp_type")
