@@ -3,6 +3,7 @@
 mod device;
 mod dispatch;
 mod keymap;
+mod leader;
 mod mcp;
 mod screen;
 mod win;

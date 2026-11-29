@@ -1,11 +1,13 @@
 //! `espmouse mcp`: MCP server over stdio (SPEC 8). Tool schemas come from the argument types
-//! in dispatch.rs; calls run in the dispatcher with an abort switch that MCP cancellation
-//! (`notifications/cancelled`) flips.
+//! in dispatch.rs. Calls run in the dispatcher of this process when it is the leader, else
+//! in the leader's over its pipe (leader.rs); MCP cancellation (`notifications/cancelled`)
+//! aborts the running call either way.
 
 use crate::device::Error as DevError;
 use crate::dispatch::{
-    ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MoveArgs, ScrollArgs,
+    fail, ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MoveArgs, ScrollArgs,
 };
+use crate::leader::{self, ConnectError, Remote};
 use crate::win;
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
 use rmcp::model::{
@@ -16,7 +18,9 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use schemars::JsonSchema;
 use serde_json::{json, Value};
+use std::hash::BuildHasher;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) -> Tool {
     Tool::new(name, description, schema_for_type::<T>())
@@ -87,9 +91,57 @@ fn tools() -> Vec<Tool> {
     ]
 }
 
+#[derive(Clone)]
+enum Backend {
+    /// This process is the leader: the dispatcher runs here (stdio client = connection 0).
+    Local(Arc<Esp>),
+    /// Another process is the leader: calls go over its pipe.
+    Remote(Arc<Remote>),
+}
+
 pub struct Front {
-    esp: Arc<Esp>,
-    conn: Conn,
+    port: Option<String>,
+    backend: tokio::sync::Mutex<Option<Backend>>,
+}
+
+/// SPEC 7.3: take the lock and lead, or connect to the leader; retried for a few seconds
+/// while a leader is starting (lock taken, leader.json not written yet).
+async fn elect(port: Option<String>) -> Result<Backend, Value> {
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(lock) = leader::try_lock() {
+            Box::leak(Box::new(lock)); // held until the process exits; the OS frees it then
+            let esp = Arc::new(Esp::new(port));
+            let guard = esp.clone();
+            win::start_guards(move |g| guard.on_guard(g));
+            leader::serve(esp.clone()).map_err(|e| fail("device_error", format!("cannot serve other clients: {e}"), false).0)?;
+            return Ok(Backend::Local(esp));
+        }
+        match Remote::connect().await {
+            Ok(r) => return Ok(Backend::Remote(Arc::new(r))),
+            Err(ConnectError::Untrusted(m)) => return Err(fail("ipc_untrusted_server", m, false).0),
+            Err(ConnectError::NoLeader) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(ConnectError::NoLeader) => {
+                return Err(fail("device_not_found", "another espmouse holds the leader lock but serves no pipe", true).0)
+            }
+        }
+    }
+}
+
+impl Front {
+    async fn backend(&self) -> Result<Backend, Value> {
+        let mut g = self.backend.lock().await;
+        if matches!(&*g, Some(Backend::Remote(r)) if !r.alive()) {
+            *g = None;
+            // the leader is gone: spread the new election over 0..250 ms (SPEC 7.3)
+            let jitter = std::collections::hash_map::RandomState::new().hash_one(Instant::now()) % 250;
+            tokio::time::sleep(Duration::from_millis(jitter)).await;
+        }
+        if g.is_none() {
+            *g = Some(elect(self.port.clone()).await?);
+        }
+        Ok(g.clone().unwrap())
+    }
 }
 
 impl ServerHandler for Front {
@@ -111,36 +163,49 @@ impl ServerHandler for Front {
         req: CallToolRequestParams,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let ctl = Ctl::new();
-        let (esp, conn) = (self.esp.clone(), self.conn);
-        let watch = {
-            let (esp, ctl, ct) = (esp.clone(), ctl.clone(), ctx.ct.clone());
-            tokio::spawn(async move {
-                ct.cancelled().await;
-                esp.interrupt(Some(&ctl), "cancelled");
-            })
-        };
         let (name, args) = (req.name.to_string(), Value::Object(req.arguments.unwrap_or_default()));
-        let r = tokio::task::spawn_blocking(move || esp.call_tool(conn, &name, args, &ctl)).await;
-        watch.abort();
-        let r = r.unwrap_or_else(|e| Err(json!({"error": "internal", "message": e.to_string(), "retryable": false})));
+        let (r, role, leader_pid) = match self.backend().await {
+            Err(v) => (Err(v), "none", 0),
+            Ok(Backend::Remote(remote)) => (remote.call(&name, args, ctx.ct.cancelled()).await, "client", remote.leader_pid),
+            Ok(Backend::Local(esp)) => {
+                let ctl = Ctl::new();
+                let watch = {
+                    let (esp, ctl, ct) = (esp.clone(), ctl.clone(), ctx.ct.clone());
+                    tokio::spawn(async move {
+                        ct.cancelled().await;
+                        esp.interrupt(Some(&ctl), "cancelled");
+                    })
+                };
+                let name = name.clone();
+                let r = tokio::task::spawn_blocking(move || esp.call_tool(LOCAL, &name, args, &ctl)).await;
+                watch.abort();
+                let r = r.unwrap_or_else(|e| Err(json!({"error": "internal", "message": e.to_string(), "retryable": false})));
+                (r, "leader", std::process::id() as u64)
+            }
+        };
         Ok(match r {
-            Ok(v) => CallToolResult::structured(v),
+            Ok(mut v) => {
+                if name == "esp_status" {
+                    v["ipc"] = json!({"role": role, "pid": std::process::id(), "leader_pid": leader_pid});
+                }
+                CallToolResult::structured(v)
+            }
             Err(v) => CallToolResult::structured_error(v),
         }
         .into())
     }
 }
 
+/// The leader's own stdio client.
+const LOCAL: Conn = 0;
+
 pub fn run(port: Option<String>) -> Result<bool, DevError> {
     win::set_dpi_aware();
-    let esp = Arc::new(Esp::new(port));
-    let guard = esp.clone();
-    win::start_guards(move |g| guard.on_guard(g));
     let io = |e: std::io::Error| DevError::Io(e.to_string());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(io)?;
     rt.block_on(async {
-        let svc = Front { esp, conn: 0 }.serve(rmcp::transport::stdio()).await.map_err(|e| DevError::Io(e.to_string()))?;
+        let front = Front { port, backend: tokio::sync::Mutex::new(None) };
+        let svc = front.serve(rmcp::transport::stdio()).await.map_err(|e| DevError::Io(e.to_string()))?;
         svc.waiting().await.map_err(|e| DevError::Io(e.to_string()))?;
         Ok(true)
     })

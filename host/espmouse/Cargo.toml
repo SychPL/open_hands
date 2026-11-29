@@ -12,12 +12,14 @@ rmcp = { version = "=3.12.0", default-features = false, features = ["macros", "s
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "sync", "time"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
   "Win32_UI_Accessibility",
