@@ -5,14 +5,16 @@
 
 use crate::device::Error as DevError;
 use crate::dispatch::{
-    fail, ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MoveArgs, ScrollArgs,
-    TypeArgs,
+    fail, names, ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MoveArgs, ScrollArgs,
+    TypeArgs, BUTTON_NAMES, MOD_NAMES,
 };
+use crate::keymap;
+use crate::shot::{ScreenshotArgs, Shots};
 use crate::leader::{self, ConnectError, Remote};
 use crate::win;
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult, PaginatedRequestParams,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams,
     ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
@@ -47,7 +49,8 @@ fn tools() -> Vec<Tool> {
             "Move the mouse cursor to (x, y) in physical screen pixels through the hardware mouse, then read the real \
              cursor position. Fails with position_mismatch when it lands farther than tolerance_px. Input tools refuse \
              to run on a lock screen or UAC prompt, over an administrator window, or while the user holds a key; \
-             user_interrupt means the user took over: ask before resuming.",
+             user_interrupt means the user took over: ask before resuming. Positions are physical screen pixels, \
+             or with coords \"screenshot\" and a screenshot_id pixels of that esp_screenshot image.",
         ),
         tool::<ClickArgs>(
             "esp_click",
@@ -83,6 +86,18 @@ fn tools() -> Vec<Tool> {
             "esp_type",
             "Type text on the hardware keyboard through the layout of the foreground window (Caps Lock is              compensated, never toggled). The whole text is checked first: unmappable_text lists characters that              cannot be typed and nothing is typed. Stops with focus_changed or layout_changed (steps_done = keys              sent) when the foreground window or its layout changes. Click into the target field first and check              the screen afterwards.",
         ),
+        tool::<ScreenshotArgs>(
+            "esp_screenshot",
+            "Screenshot of a monitor (default the primary one) or a region, scaled to max_width. The result gives \
+             screenshot_id, origin and scale: pass coords \"screenshot\" with that screenshot_id to the position \
+             tools to click what you see in the image. No lease needed.",
+        ),
+        Tool::new(
+            "esp_input_status",
+            "Input state without acting: cursor, foreground window (pid, exe, title, rect), keys and buttons held \
+             in Windows and on the device, Caps Lock, keyboard layout, input desktop. No lease needed.",
+            schema_for_empty_input(),
+        ),
         tool::<CalibrateArgs>(
             "esp_calibrate",
             "Measure the mapping from the hardware mouse to screen pixels (moves the cursor over a 3x3 grid and puts it \
@@ -108,6 +123,7 @@ enum Backend {
 pub struct Front {
     port: Option<String>,
     backend: tokio::sync::Mutex<Option<Backend>>,
+    shots: Shots,
 }
 
 /// SPEC 7.3: take the lock and lead, or connect to the leader; retried for a few seconds
@@ -169,7 +185,26 @@ impl ServerHandler for Front {
         req: CallToolRequestParams,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (name, args) = (req.name.to_string(), Value::Object(req.arguments.unwrap_or_default()));
+        let (name, mut args) = (req.name.to_string(), Value::Object(req.arguments.unwrap_or_default()));
+        if name == "esp_screenshot" {
+            // needs neither the device nor the leader
+            let r = serde_json::from_value(args)
+                .map_err(|e| fail("bad_args", e.to_string(), false))
+                .and_then(|a: ScreenshotArgs| self.shots.take(a));
+            return Ok(match r {
+                Ok((v, b64, mime)) => {
+                    let mut r = CallToolResult::structured(v);
+                    r.content.insert(0, ContentBlock::image(b64, mime));
+                    r
+                }
+                Err(e) => CallToolResult::structured_error(e.0),
+            }
+            .into());
+        }
+        let aimed = match self.shots.to_screen(&mut args) {
+            Ok(a) => a,
+            Err(e) => return Ok(CallToolResult::structured_error(e.0).into()),
+        };
         let backend = self.backend().await;
         let (role, leader_pid) = match &backend {
             Err(_) => ("none", 0),
@@ -177,6 +212,7 @@ impl ServerHandler for Front {
             Ok(Backend::Local(_)) => ("leader", std::process::id() as u64),
         };
         let r = match &backend {
+            _ if name == "esp_input_status" => Ok(input_status(backend.as_ref().ok()).await),
             Err(v) => Err(v.clone()),
             Ok(b) => call(b, &name, args.clone(), Some(&ctx.ct)).await,
         };
@@ -195,6 +231,9 @@ impl ServerHandler for Front {
         }
         Ok(match r {
             Ok(mut v) => {
+                if let Some(a) = aimed {
+                    v["target_screenshot"] = a;
+                }
                 if name == "esp_status" {
                     v["ipc"] = json!({"role": role, "pid": std::process::id(), "leader_pid": leader_pid});
                 }
@@ -204,6 +243,27 @@ impl ServerHandler for Front {
         }
         .into())
     }
+}
+
+/// esp_input_status: Windows state from this process, the device part from the leader.
+async fn input_status(b: Option<&Backend>) -> Value {
+    let dev = match b {
+        Some(b) => call(b, "esp_status", json!({}), None).await.map(|s| s["device"].clone()).unwrap_or_else(|e| e),
+        None => json!({"error": "device_not_found"}),
+    };
+    let (m, bt) = win::os_held();
+    let c = win::cursor();
+    json!({
+        "cursor": {"x": c.0, "y": c.1},
+        "foreground": win::foreground_info(),
+        "foreground_elevated": win::foreground_elevated(),
+        "windows_held": {"keys": names(m, &MOD_NAMES), "buttons": names(bt, &BUTTON_NAMES)},
+        "device_held": {"keys": dev["mods_held"], "buttons": dev["buttons_held"]},
+        "caps_lock": dev["caps_lock"],
+        "layout": format!("{:08x}", keymap::foreground_layout() as usize),
+        "input_desktop": win::input_desktop(),
+        "device": dev,
+    })
 }
 
 /// The leader's own stdio client.
@@ -248,7 +308,7 @@ pub fn run(port: Option<String>) -> Result<bool, DevError> {
     let io = |e: std::io::Error| DevError::Io(e.to_string());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(io)?;
     rt.block_on(async {
-        let front = Front { port, backend: tokio::sync::Mutex::new(None) };
+        let front = Front { port, backend: tokio::sync::Mutex::new(None), shots: Shots::default() };
         let svc = front.serve(rmcp::transport::stdio()).await.map_err(|e| DevError::Io(e.to_string()))?;
         svc.waiting().await.map_err(|e| DevError::Io(e.to_string()))?;
         Ok(true)

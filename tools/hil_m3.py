@@ -287,7 +287,11 @@ def run(box, t):
     r, err, ms = m2.tool("esp_move", x=cx, y=cy, tolerance_px=0, control_id=c["control_id"])
     check("new process: first move uses the saved calibration (no 0.5 s measurement), 0 px", not err and ms < 300, (r, ms))
     m2.tool("esp_control", operation="end", control_id=c["control_id"])
+    leader = m2.tool("esp_status")[0]["ipc"]["role"] == "leader"
     m2.close()
+    if not leader:
+        print("  (stale calibration file skipped: another process is the leader and keeps its calibration in memory)")
+        return
     for cal in saved:
         cal["x"]["b"] += 40  # the saved mapping is now 40 px off
     json.dump(saved, open(path, "w"))

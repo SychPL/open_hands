@@ -6,6 +6,7 @@ mod keymap;
 mod leader;
 mod mcp;
 mod screen;
+mod shot;
 #[cfg(test)]
 mod sim;
 mod win;

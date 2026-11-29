@@ -18,7 +18,8 @@ use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_READOBJECTS, UOI_NAME,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::{
@@ -33,13 +34,14 @@ use windows_sys::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIDI_DEVICENAME, RID_HEADER,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowRect,
+    GetWindowTextW,
     GetSystemMetrics, GetWindowThreadProcessId, RegisterClassW, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND,
     HWND_MESSAGE, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     WINEVENT_OUTOFCONTEXT, WM_INPUT, WNDCLASSW,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -167,6 +169,39 @@ pub fn foreground_elevated() -> bool {
             (Some(t), Some(o)) => t > o,
             _ => true,
         }
+    }
+}
+
+/// Foreground window: pid, exe name, title and rect (physical px); None when there is none.
+pub fn foreground_info() -> Option<serde_json::Value> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let mut t = [0u16; 512];
+        let n = GetWindowTextW(hwnd, t.as_mut_ptr(), t.len() as i32).max(0) as usize;
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetWindowRect(hwnd, &mut r);
+        let mut exe = None;
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !p.is_null() {
+            let mut b = [0u16; 1024];
+            let mut len = b.len() as u32;
+            if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, b.as_mut_ptr(), &mut len) != 0 {
+                let path = String::from_utf16_lossy(&b[..len as usize]);
+                exe = path.rsplit('\\').next().map(String::from);
+            }
+            CloseHandle(p);
+        }
+        Some(serde_json::json!({
+            "pid": pid,
+            "exe": exe,
+            "title": String::from_utf16_lossy(&t[..n]),
+            "rect": Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top },
+        }))
     }
 }
 

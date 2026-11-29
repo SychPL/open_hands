@@ -38,6 +38,7 @@ struct Shot {
 
 // ---- errors (SPEC 10) -------------------------------------------------------------------
 
+#[derive(Debug)]
 pub struct Fail(pub Value);
 
 pub fn fail(code: &str, message: impl Into<String>, retryable: bool) -> Fail {
@@ -45,11 +46,11 @@ pub fn fail(code: &str, message: impl Into<String>, retryable: bool) -> Fail {
 }
 
 impl Fail {
-    fn with(mut self, k: &str, v: impl serde::Serialize) -> Self {
+    pub fn with(mut self, k: &str, v: impl serde::Serialize) -> Self {
         self.0[k] = json!(v);
         self
     }
-    fn hint(self, h: &str) -> Self {
+    pub fn hint(self, h: &str) -> Self {
         self.with("hint", h)
     }
 }
@@ -106,10 +107,10 @@ fn fw(r: Reply) -> Result<Reply, Fail> {
     }
 }
 
-const MOD_NAMES: [&str; 8] = ["lctrl", "lshift", "lalt", "lwin", "rctrl", "rshift", "ralt", "rwin"];
-const BUTTON_NAMES: [&str; 5] = ["left", "right", "middle", "back", "forward"];
+pub const MOD_NAMES: [&str; 8] = ["lctrl", "lshift", "lalt", "lwin", "rctrl", "rshift", "ralt", "rwin"];
+pub const BUTTON_NAMES: [&str; 5] = ["left", "right", "middle", "back", "forward"];
 
-fn names(mask: u8, table: &[&'static str]) -> Vec<&'static str> {
+pub fn names(mask: u8, table: &[&'static str]) -> Vec<&'static str> {
     table.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| *n).collect()
 }
 
@@ -693,6 +694,10 @@ impl Esp {
         fn arg<T: DeserializeOwned>(v: Value) -> Result<T, Fail> {
             serde_json::from_value(v).map_err(|e| fail("bad_args", e.to_string(), false))
         }
+        if args["coords"] == "screenshot" {
+            // the MCP front translates screenshot coordinates; it never forwards them
+            return Err(fail("bad_args", "screenshot coordinates must be translated by the MCP front", false).0);
+        }
         let r = match tool {
             "esp_status" => Ok(self.status()),
             "esp_control" => arg(args).and_then(|a: ControlArgs| {
@@ -1109,6 +1114,9 @@ pub struct MoveArgs {
     /// Allowed distance from the target in px per axis (default 1).
     tolerance_px: Option<i32>,
     #[serde(flatten)]
+    #[allow(dead_code)] // in the schema only: the MCP front translates it
+    space: Space,
+    #[serde(flatten)]
     who: Who,
 }
 
@@ -1148,6 +1156,9 @@ pub struct ClickArgs {
     /// Allowed distance from the target in px per axis (default 1); farther = no click.
     tolerance_px: Option<i32>,
     #[serde(flatten)]
+    #[allow(dead_code)] // in the schema only: the MCP front translates it
+    space: Space,
+    #[serde(flatten)]
     who: Who,
 }
 
@@ -1169,6 +1180,9 @@ pub struct DragArgs {
     modifiers: Option<Vec<Modifier>>,
     /// Allowed distance from both ends in px per axis (default 1).
     tolerance_px: Option<i32>,
+    #[serde(flatten)]
+    #[allow(dead_code)] // in the schema only: the MCP front translates it
+    space: Space,
     #[serde(flatten)]
     who: Who,
 }
@@ -1195,6 +1209,9 @@ pub struct ScrollArgs {
     y: Option<i32>,
     /// Default 1.
     tolerance_px: Option<i32>,
+    #[serde(flatten)]
+    #[allow(dead_code)] // in the schema only: the MCP front translates it
+    space: Space,
     #[serde(flatten)]
     who: Who,
 }
@@ -1250,6 +1267,24 @@ pub struct TypeArgs {
 pub struct CalibrateArgs {
     /// From esp_control begin (calibration moves the cursor).
     control_id: String,
+}
+
+#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Coords {
+    Screen,
+    Screenshot,
+}
+
+/// Coordinate space of the position fields (SPEC 7.5); the MCP front translates them.
+#[derive(Deserialize, JsonSchema)]
+#[allow(dead_code)]
+pub struct Space {
+    /// "screen" (default): physical screen pixels. "screenshot": pixels of the image from
+    /// esp_screenshot named by screenshot_id.
+    coords: Option<Coords>,
+    /// With coords "screenshot": the screenshot_id the coordinates refer to.
+    screenshot_id: Option<String>,
 }
 
 /// Lease and idempotency fields of the input tools.
