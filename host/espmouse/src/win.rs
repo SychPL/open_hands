@@ -1,19 +1,45 @@
 //! Windows bits the host needs: physical-pixel cursor position and monitor geometry
-//! (SPEC 7.4). The process declares PER_MONITOR_AWARE_V2 so both are in physical pixels.
+//! (SPEC 7.4; the process declares PER_MONITOR_AWARE_V2 so both are in physical pixels),
+//! and the guards of SPEC 7.3: input desktop, foreground integrity level, OS key state,
+//! WinEvent hooks and Raw Input on a hidden message-only window.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows_sys::core::BOOL;
-use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+use windows_sys::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_READOBJECTS, UOI_NAME,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RCONTROL,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_XBUTTON1, VK_XBUTTON2,
+};
+use windows_sys::Win32::UI::Input::{
+    GetRawInputData, GetRawInputDeviceInfoW, RegisterRawInputDevices, HRAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIDEV_INPUTSINK, RIDI_DEVICENAME, RID_HEADER,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GetSystemMetrics, GetWindowThreadProcessId, RegisterClassW, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND,
+    HWND_MESSAGE, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    WINEVENT_OUTOFCONTEXT, WM_INPUT, WNDCLASSW,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -27,7 +53,7 @@ impl Rect {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Monitor {
     pub rect: Rect,
     pub dpi: u32,
@@ -83,9 +109,154 @@ pub fn monitors() -> Vec<Monitor> {
     out
 }
 
-/// Hash of monitor rectangles and DPI: a change invalidates the calibration (SPEC 7.4).
-pub fn geometry_hash(mons: &[Monitor]) -> u64 {
-    let mut h = DefaultHasher::new();
-    mons.hash(&mut h);
-    h.finish()
+// ---- guards (SPEC 7.3) --------------------------------------------------------------------
+
+/// Name of the input desktop; None when it cannot be opened (Winlogon, UAC secure desktop).
+pub fn input_desktop() -> Option<String> {
+    unsafe {
+        let h = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 64];
+        let mut need = 0u32;
+        let ok = GetUserObjectInformationW(h, UOI_NAME, buf.as_mut_ptr().cast(), 2 * buf.len() as u32, &mut need);
+        CloseDesktop(h);
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..n]))
+    }
+}
+
+/// Mandatory integrity level RID of a process token (0x2000 medium, 0x3000 high, ...).
+fn integrity(process: HANDLE) -> Option<u32> {
+    unsafe {
+        let mut tok: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut tok) == 0 {
+            return None;
+        }
+        let mut buf = [0u64; 16]; // TOKEN_MANDATORY_LABEL + SID, 8-byte aligned
+        let mut need = 0u32;
+        let ok = GetTokenInformation(tok, TokenIntegrityLevel, buf.as_mut_ptr().cast(), 128, &mut need);
+        CloseHandle(tok);
+        if ok == 0 {
+            return None;
+        }
+        let sid = (*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL)).Label.Sid;
+        let n = *GetSidSubAuthorityCount(sid) as u32;
+        Some(*GetSidSubAuthority(sid, n.checked_sub(1)?))
+    }
+}
+
+/// The foreground window belongs to a process with a higher integrity level than ours, or
+/// one whose level cannot be read (SPEC 7.3 elevated_foreground). No foreground window: false.
+pub fn foreground_elevated() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            return true;
+        }
+        let theirs = integrity(p);
+        CloseHandle(p);
+        match (theirs, integrity(GetCurrentProcess())) {
+            (Some(t), Some(o)) => t > o,
+            _ => true,
+        }
+    }
+}
+
+/// Foreground window handle (0 = none), for focus checks between steps.
+pub fn foreground() -> usize {
+    unsafe { GetForegroundWindow() as usize }
+}
+
+/// Modifiers and mouse buttons the OS sees as held, in firmware bit layout
+/// (HID modifier byte, button mask b0 L .. b4 forward). Mouse buttons are physical, not swapped.
+pub fn os_held() -> (u8, u8) {
+    let down = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 };
+    let mods = [VK_LCONTROL, VK_LSHIFT, VK_LMENU, VK_LWIN, VK_RCONTROL, VK_RSHIFT, VK_RMENU, VK_RWIN];
+    let btns = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2];
+    let bits = |vks: &[u16]| vks.iter().enumerate().fold(0u8, |m, (i, &vk)| m | (down(vk) as u8) << i);
+    (bits(&mods), bits(&btns))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Guard {
+    DesktopSwitch,
+    Foreground,
+    /// Raw Input from a keyboard or mouse that is not espmouse (synthetic input is ignored).
+    UserInput,
+}
+
+static GUARD: OnceLock<Box<dyn Fn(Guard) + Send + Sync>> = OnceLock::new();
+
+/// Start the guard thread (once per process): WinEvent hooks for desktop switch and foreground
+/// change, Raw Input sink for mice and keyboards. `on` runs on that thread and must be quick.
+pub fn start_guards(on: impl Fn(Guard) + Send + Sync + 'static) {
+    if GUARD.set(Box::new(on)).is_err() {
+        return;
+    }
+    std::thread::spawn(|| unsafe {
+        let name: Vec<u16> = "espmouse_guard\0".encode_utf16().collect();
+        let inst = GetModuleHandleW(std::ptr::null());
+        let mut wc: WNDCLASSW = std::mem::zeroed();
+        wc.lpfnWndProc = Some(guard_wndproc);
+        wc.hInstance = inst;
+        wc.lpszClassName = name.as_ptr();
+        RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
+        let dev = |usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
+        let rid = [dev(2), dev(6)]; // generic desktop mouse, keyboard
+        RegisterRawInputDevices(rid.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32);
+        for ev in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DESKTOPSWITCH] {
+            SetWinEventHook(ev, ev, std::ptr::null_mut(), Some(guard_winevent), 0, 0, WINEVENT_OUTOFCONTEXT);
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+unsafe extern "system" fn guard_winevent(_: HWINEVENTHOOK, event: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let g = if event == EVENT_SYSTEM_DESKTOPSWITCH { Guard::DesktopSwitch } else { Guard::Foreground };
+    if let Some(on) = GUARD.get() {
+        on(g);
+    }
+}
+
+thread_local! {
+    /// Raw Input device handle -> is espmouse (by VID/PID in the device name).
+    static OURS: std::cell::RefCell<HashMap<usize, bool>> = Default::default();
+}
+
+fn is_espmouse(h: HANDLE) -> bool {
+    OURS.with(|m| {
+        *m.borrow_mut().entry(h as usize).or_insert_with(|| {
+            let mut buf = [0u16; 512];
+            let mut n = buf.len() as u32;
+            let got = unsafe { GetRawInputDeviceInfoW(h, RIDI_DEVICENAME, buf.as_mut_ptr().cast(), &mut n) };
+            let name = String::from_utf16_lossy(&buf[..(got as usize).min(buf.len())]).to_uppercase();
+            name.contains(&format!("VID_{:04X}&PID_{:04X}", crate::device::VID, crate::device::PID))
+        })
+    })
+}
+
+unsafe extern "system" fn guard_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_INPUT {
+        let mut hdr: RAWINPUTHEADER = unsafe { std::mem::zeroed() };
+        let mut size = size_of::<RAWINPUTHEADER>() as u32;
+        let got = unsafe { GetRawInputData(l as HRAWINPUT, RID_HEADER, (&mut hdr as *mut RAWINPUTHEADER).cast(), &mut size, size) };
+        if got != u32::MAX && !hdr.hDevice.is_null() && !is_espmouse(hdr.hDevice) {
+            if let Some(on) = GUARD.get() {
+                on(Guard::UserInput);
+            }
+        }
+    }
+    unsafe { DefWindowProcW(hwnd, msg, w, l) }
 }

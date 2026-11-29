@@ -1,6 +1,8 @@
 //! espmouse host CLI: `mcp`, `ports`, `status`, `selftest`.
 
 mod device;
+mod dispatch;
+mod keymap;
 mod mcp;
 mod screen;
 mod win;
