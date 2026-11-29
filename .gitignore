@@ -5,6 +5,7 @@ spike/firmware/managed_components/
 spike/firmware/*.log
 firmware/build*/
 firmware/managed_components/
+firmware/*.log
 firmware/components/protocol/test/build/
 __pycache__/
 # review transcripts (raw tool output)

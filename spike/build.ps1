@@ -24,7 +24,8 @@ $esptool = Join-Path $pkg 'tool-esptool\esptool.exe'
 $env:IDF_PATH = Join-Path $pkg 'framework-espidf'
 $env:IDF_PYTHON_ENV_PATH = $venv.FullName
 $env:ESPMOUSE_ESPTOOL_DIR = Join-Path $pkg 'tool-esptool'
-$env:ESPTOOL_WRAPPER = Join-Path $PSScriptRoot 'tools\esptool_wrapper.py'
+$env:ESP_ROM_ELF_DIR = Join-Path $pkg 'tool-esp-rom-elfs'  # only for the generated gdbinit
+$env:ESPTOOL_WRAPPER = Join-Path $PSScriptRoot '..\tools\esptool_wrapper.py'
 $env:PATH = @(
   (Join-Path $venv.FullName 'Scripts'),
   (Join-Path $pkg 'toolchain-xtensa-esp-elf\bin'),

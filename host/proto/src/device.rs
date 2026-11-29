@@ -171,9 +171,10 @@ impl Device {
 
         if let Command::Hello { wd_ms, .. } = cmd {
             // new session: cancel + neutral first, then the reply (SPEC 5.4, r2)
+            // the old action ends with ABORTED (reason 6) in the old session, before the
+            // HELLO reply: the host waiting on it gets a definite outcome (as the firmware does)
             self.cancel(now, AbortReason::NewSession, &mut out);
             self.release_all();
-            out.clear(); // the old session's reply would be STALE for the host anyway
             self.session = self.session.wrapping_add(1).max(1);
             self.session_active = true;
             self.slot = None;
@@ -477,7 +478,7 @@ mod tests {
 
     fn connect(dev: &mut Device, host: &mut Host, now: u32) {
         let out = dev.receive(now, &host.next(&hello()));
-        let r = Reply::from_frame(&out[0]).unwrap();
+        let r = out.iter().filter_map(Reply::from_frame).find(|r| r.cmd == code::HELLO).unwrap();
         assert_eq!(r.status, Status::Ok);
         host.set_session(HelloInfo::decode(&r.data).unwrap().session);
     }
@@ -582,7 +583,13 @@ mod tests {
         let old_session = h.session;
         let rel = h.next(&Command::MoveRel { dx: 2000, dy: 0 });
         d.receive(0, &rel);
-        connect(&mut d, &mut h, 5);
+        let out = d.receive(5, &h.next(&hello()));
+        let r = replies(&out);
+        assert_eq!(r[0], (code::MOVE_REL, rel.seq, Status::Aborted, false), "old action: ABORTED first");
+        assert_eq!(Reply::from_frame(&out[0]).unwrap().data, vec![AbortReason::NewSession as u8]);
+        assert_eq!(out[0].session, old_session);
+        let hello_reply = out.iter().filter_map(Reply::from_frame).find(|r| r.cmd == code::HELLO).unwrap();
+        h.set_session(HelloInfo::decode(&hello_reply.data).unwrap().session);
         assert_ne!(h.session, old_session);
         assert!(d.tick(1000).is_empty(), "old action never completes into the new session");
         let late = Command::MoveRel { dx: 2000, dy: 0 }.to_frame(old_session, rel.seq);

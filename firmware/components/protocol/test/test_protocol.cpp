@@ -140,6 +140,39 @@ static void test_outbound() {
         size_t n = build_frame(v.kind, v.session, v.seq, payload.data(), payload.size(), out, sizeof out);
         CHECK(n == wire.size() && memcmp(out, wire.data(), n) == 0, "%s: build_frame", v.name);
     }
+    // build_reply / build_event rebuild every outbound vector from its parts
+    for (const auto& v : kEvOutbound) {
+        auto payload = unhex(v.payload_hex);
+        auto wire = unhex(v.wire_hex);
+        uint8_t out[kMaxWire];
+        size_t n = 0;
+        if (v.kind >= code::kReply && v.kind < code::kEvtKill) {
+            n = build_reply(static_cast<uint8_t>(v.kind & 0x7F), static_cast<Status>(payload[0]),
+                            (payload[1] & kFlagDuplicate) != 0, payload.data() + 2, payload.size() - 2, v.session,
+                            v.seq, out, sizeof out);
+        } else {
+            n = build_event(v.kind, payload.data(), payload.size(), v.session, out, sizeof out);
+        }
+        CHECK(n == wire.size() && memcmp(out, wire.data(), n) == 0, "%s: build_reply/event", v.name);
+    }
+    // HELLO and STATUS data: same values as in host/proto/tests/vectors.rs
+    for (const auto& v : kEvOutbound) {
+        auto payload = unhex(v.payload_hex);
+        uint8_t data[64];
+        size_t n = 0;
+        if (strcmp(v.name, "reply_hello") == 0) {
+            HelloInfo h{2, {0, 1, 0}, kCapsV1, {0x10, 0xB4, 0x1D, 0xCD, 0x73, 0xBC}, 248, true, 0x9F3A12C4, 0x1235, 11};
+            n = encode_hello_info(h, data);
+            CHECK(n == kHelloInfoLen, "hello info length");
+        } else if (strcmp(v.name, "reply_status") == 0) {
+            StatusInfo s{true, 0x01, 0x02, {4, 0, 0, 0, 0, 0}, 0x02, 0x01, 0x0105, 2, 0x12, 0xE1, 324997, 0x9F3A12C4, 11};
+            n = encode_status_info(s, data);
+            CHECK(n == kStatusInfoLen, "status info length");
+        } else {
+            continue;
+        }
+        CHECK(payload.size() == n + 2 && memcmp(payload.data() + 2, data, n) == 0, "%s: info encoding", v.name);
+    }
     uint8_t big[kMaxPayload + 1] = {0};
     uint8_t out[kMaxWire];
     CHECK(build_frame(0x22, 1, 1, big, kMaxPayload, out, sizeof out) > 0, "max payload fits");

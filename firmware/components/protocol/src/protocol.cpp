@@ -361,5 +361,73 @@ size_t describe(const Command& c, char* buf, size_t cap) {
     return o.len;
 }
 
+namespace {
+
+struct Writer {
+    uint8_t* p;
+    size_t i;
+    void u8(uint8_t v) { p[i++] = v; }
+    void u16(uint16_t v) {
+        u8(static_cast<uint8_t>(v));
+        u8(static_cast<uint8_t>(v >> 8));
+    }
+    void u32(uint32_t v) {
+        u16(static_cast<uint16_t>(v));
+        u16(static_cast<uint16_t>(v >> 16));
+    }
+    void bytes(const uint8_t* b, size_t n) {
+        memcpy(p + i, b, n);
+        i += n;
+    }
+};
+
+}  // namespace
+
+size_t encode_hello_info(const HelloInfo& h, uint8_t out[kHelloInfoLen]) {
+    Writer w{out, 0};
+    w.u8(h.proto);
+    w.bytes(h.fw, 3);
+    w.u32(h.caps);
+    w.bytes(h.mac, 6);
+    w.u16(h.max_payload);
+    w.u8(h.armed ? 1 : 0);
+    w.u32(h.boot_id);
+    w.u16(h.session);
+    w.u8(h.reset_reason);
+    return w.i;
+}
+
+size_t encode_status_info(const StatusInfo& s, uint8_t out[kStatusInfoLen]) {
+    Writer w{out, 0};
+    w.u8(s.armed ? 1 : 0);
+    w.u8(s.buttons);
+    w.u8(s.mods);
+    w.bytes(s.keys, 6);
+    w.u8(s.kbd_leds);
+    w.u8(s.usb);
+    w.u16(s.slot_seq);
+    w.u8(s.slot_state);
+    w.u8(s.slot_status);
+    w.u8(s.last_evt);
+    w.u32(s.uptime_ms);
+    w.u32(s.boot_id);
+    w.u8(s.reset_reason);
+    return w.i;
+}
+
+size_t build_reply(uint8_t cmd, Status st, bool duplicate, const uint8_t* data, size_t len, uint16_t session,
+                   uint16_t seq, uint8_t* wire, size_t cap) {
+    if (len > kMaxPayload - 2) return 0;
+    uint8_t payload[kMaxPayload];
+    payload[0] = static_cast<uint8_t>(st);
+    payload[1] = duplicate ? kFlagDuplicate : 0;
+    if (len) memcpy(payload + 2, data, len);
+    return build_frame(static_cast<uint8_t>(code::kReply | cmd), session, seq, payload, len + 2, wire, cap);
+}
+
+size_t build_event(uint8_t kind, const uint8_t* data, size_t len, uint16_t session, uint8_t* wire, size_t cap) {
+    return build_frame(kind, session, 0, data, len, wire, cap);
+}
+
 }  // namespace proto
 }  // namespace espmouse

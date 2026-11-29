@@ -121,5 +121,48 @@ uint32_t estimated_ms(const Command& c);
 // Returns the number of chars written without the terminating NUL (truncated to cap-1).
 size_t describe(const Command& c, char* out, size_t cap);
 
+// ---- outbound (firmware -> host), SPEC 6.2-6.4
+
+constexpr uint8_t kFlagDuplicate = 0x01;
+constexpr uint32_t kCapsV1 = 0x37;  // abs, rel, keyboard, h-wheel, BOOT stop
+constexpr size_t kHelloInfoLen = 24;
+constexpr size_t kStatusInfoLen = 25;
+
+struct HelloInfo {
+    uint8_t proto;
+    uint8_t fw[3];
+    uint32_t caps;
+    uint8_t mac[6];
+    uint16_t max_payload;
+    bool armed;
+    uint32_t boot_id;
+    uint16_t session;
+    uint8_t reset_reason;
+};
+
+struct StatusInfo {
+    bool armed;
+    uint8_t buttons, mods;
+    uint8_t keys[6];
+    uint8_t kbd_leds;
+    uint8_t usb;  // b0 mounted, b1 suspended
+    uint16_t slot_seq;
+    uint8_t slot_state;  // 0 empty, 1 running, 2 done
+    uint8_t slot_status;
+    uint8_t last_evt;
+    uint32_t uptime_ms;
+    uint32_t boot_id;
+    uint8_t reset_reason;
+};
+
+size_t encode_hello_info(const HelloInfo& h, uint8_t out[kHelloInfoLen]);
+size_t encode_status_info(const StatusInfo& s, uint8_t out[kStatusInfoLen]);
+
+// Reply frame: kind 0x80|cmd, payload status, flags, data. Returns wire length, 0 on error.
+size_t build_reply(uint8_t cmd, Status st, bool duplicate, const uint8_t* data, size_t len, uint16_t session,
+                   uint16_t seq, uint8_t* wire, size_t cap);
+// Event frame: seq 0, current session.
+size_t build_event(uint8_t kind, const uint8_t* data, size_t len, uint16_t session, uint8_t* wire, size_t cap);
+
 }  // namespace proto
 }  // namespace espmouse

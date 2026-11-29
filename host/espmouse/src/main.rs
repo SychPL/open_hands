@@ -1,0 +1,243 @@
+//! espmouse host CLI (first slice): `ports`, `status`, `selftest`.
+//! The MCP server (`espmouse mcp`) comes in M3.
+
+mod device;
+
+use device::{find_port, Device, Error};
+use espmouse_proto::cmd::{AbortReason, Command, Event, Reply, Status, StatusInfo};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+const F24: u8 = 0x73; // harmless key for tests: no default action on Windows
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone());
+    let result = match args.first().map(String::as_str) {
+        Some("ports") => ports(),
+        Some("status") => open(port).and_then(|mut d| status(&mut d)),
+        Some("selftest") if args.iter().any(|a| a == "--boot") => open(port).and_then(|mut d| boot_test(&mut d)),
+        Some("selftest") => open(port).and_then(|mut d| selftest(&mut d, args.iter().any(|a| a == "--long"))),
+        _ => {
+            eprintln!("usage: espmouse <ports | status | selftest [--long | --boot]> [--port COMx]");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn open(port: Option<String>) -> Result<Device, Error> {
+    let name = match port {
+        Some(p) => p,
+        None => find_port()?,
+    };
+    Device::open(&name)
+}
+
+fn ports() -> Result<bool, Error> {
+    for p in serialport::available_ports().map_err(|e| Error::Io(e.to_string()))? {
+        match p.port_type {
+            serialport::SerialPortType::UsbPort(u) => {
+                let mark = if (u.vid, u.pid) == (device::VID, device::PID) { "  <- espmouse" } else { "" };
+                println!("{:8} {:04X}:{:04X} {}{}", p.port_name, u.vid, u.pid, u.product.unwrap_or_default(), mark);
+            }
+            _ => println!("{:8} (not USB)", p.port_name),
+        }
+    }
+    Ok(true)
+}
+
+fn get_status(d: &Device) -> Result<StatusInfo, Error> {
+    let r = d.call(&Command::GetStatus)?;
+    StatusInfo::decode(&r.data).ok_or_else(|| Error::Io(format!("bad STATUS reply {r:?}")))
+}
+
+fn status(d: &mut Device) -> Result<bool, Error> {
+    let h = d.hello(1500)?;
+    println!("hello: {h:?}");
+    println!("status: {:?}", get_status(d)?);
+    Ok(true)
+}
+
+struct Report {
+    passed: u32,
+    failed: u32,
+}
+
+impl Report {
+    fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Debug) {
+        if ok {
+            self.passed += 1;
+            println!("  ok    {name}");
+        } else {
+            self.failed += 1;
+            println!("  FAIL  {name}: {detail:?}");
+        }
+    }
+}
+
+fn status_of(r: &Result<Reply, Error>) -> Option<(Status, bool, Vec<u8>)> {
+    r.as_ref().ok().map(|r| (r.status, r.duplicate, r.data.clone()))
+}
+
+/// Firmware HIL self-test (SPEC 11.4 subset that needs no person): only F24 and
+/// zero-length moves, so nothing on screen is clicked or moved.
+fn selftest(d: &mut Device, long: bool) -> Result<bool, Error> {
+    let mut t = Report { passed: 0, failed: 0 };
+    let f24 = |n: usize| (0..n).map(|_| (0u8, F24)).collect::<Vec<_>>();
+
+    println!("session");
+    let h = d.hello(1500)?;
+    t.check("HELLO armed, caps", h.armed && h.caps == espmouse_proto::cmd::CAPS_V1, &h);
+    let s = get_status(d)?;
+    t.check("STATUS: nothing held, slot empty", s.buttons == 0 && s.mods == 0 && s.slot_state == 0, &s);
+    let r = d.call(&Command::Ping);
+    t.check("PING", matches!(status_of(&r), Some((Status::Ok, false, ref data)) if data.len() == 4), &r);
+
+    println!("slot rules (SPEC 6.2)");
+    let mv = Command::MoveRel { dx: 0, dy: 0 }.to_frame(d.session, 100);
+    let r1 = d.call_raw(&mv);
+    t.check("action OK", matches!(status_of(&r1), Some((Status::Ok, false, _))), &r1);
+    let r2 = d.call_raw(&mv);
+    t.check("retransmission -> stored result + DUPLICATE", matches!(status_of(&r2), Some((Status::Ok, true, _))), &r2);
+    let other = Command::MoveRel { dx: 0, dy: 0 }.to_frame(d.session, 100);
+    let mut other = other;
+    other.payload = Command::MoveRel { dx: 1, dy: 0 }.payload();
+    let r3 = d.call_raw(&other);
+    t.check("same seq, other payload -> SEQ_REUSE", matches!(status_of(&r3), Some((Status::SeqReuse, _, _))), &r3);
+    let bad = d.call_raw(&espmouse_proto::frame::Frame::new(0x13, d.session, 101, vec![1, 4, 40, 0, 80, 0]));
+    t.check("CLICK count 4 -> BAD_ARGS", matches!(status_of(&bad), Some((Status::BadArgs, _, _))), &bad);
+    let stale = d.call_raw(&Command::Ping.to_frame(d.session.wrapping_add(7), 102));
+    t.check("other session -> STALE_SESSION", matches!(status_of(&stale), Some((Status::StaleSession, _, _))), &stale);
+
+    println!("long action: IN_PROGRESS, BUSY, completion");
+    let typ = Command::Type { per_key_ms: 20, pairs: f24(30) }.to_frame(d.session, 200);
+    std::thread::scope(|sc| {
+        let h = sc.spawn(|| d.call_raw(&typ));
+        std::thread::sleep(Duration::from_millis(150));
+        let busy = d.call_raw(&Command::MoveRel { dx: 0, dy: 0 }.to_frame(d.session, 201));
+        t.check("another action while TYPE runs -> BUSY", matches!(status_of(&busy), Some((Status::Busy, _, _))), &busy);
+        let done = h.join().unwrap();
+        t.check("TYPE 30 x F24 -> OK done=30", matches!(status_of(&done), Some((Status::Ok, false, ref d)) if d == &[30]), &done);
+    });
+
+    println!("ABORT mid-action, neutral");
+    let typ = Command::Type { per_key_ms: 20, pairs: f24(48) }.to_frame(d.session, 300);
+    std::thread::scope(|sc| {
+        let h = sc.spawn(|| d.call_raw(&typ));
+        std::thread::sleep(Duration::from_millis(250));
+        let ab = d.call(&Command::Abort);
+        t.check("ABORT -> OK", matches!(status_of(&ab), Some((Status::Ok, _, _))), &ab);
+        let r = h.join().unwrap();
+        let ok = matches!(status_of(&r), Some((Status::Aborted, false, ref data))
+            if data.len() == 2 && data[0] == AbortReason::AbortCmd as u8 && (5..=20).contains(&data[1]));
+        t.check("TYPE -> ABORTED reason 1 with done count", ok, &r);
+    });
+    let s = get_status(d)?;
+    t.check("after ABORT: keyboard empty", s.mods == 0 && s.keys == [0; 6], &s);
+
+    println!("watchdog (SPEC 5.5)");
+    let r = d.call(&Command::Keys { mods: 0, keys: [F24, 0, 0, 0, 0, 0] });
+    t.check("KEYS F24 held", matches!(status_of(&r), Some((Status::Ok, _, _))), &r);
+    d.pinging.store(false, std::sync::atomic::Ordering::Relaxed);
+    let t0 = Instant::now();
+    let ev = d.wait_event(Duration::from_millis(2500), |e| matches!(e, Event::Watchdog { .. }));
+    let after = t0.elapsed().as_millis();
+    t.check("no frames for wd_ms -> EVT_WATCHDOG", ev.is_some() && (1300..=1800).contains(&after), (ev, after));
+    d.pinging.store(true, std::sync::atomic::Ordering::Relaxed);
+    let s = get_status(d)?;
+    t.check("watchdog released F24", s.keys == [0; 6], &s);
+
+    println!("new HELLO cancels the running action");
+    let typ = Command::Type { per_key_ms: 50, pairs: f24(40) }.to_frame(d.session, 400);
+    let old_session = d.session;
+    let hello = Command::Hello { proto_min: 2, proto_max: 2, wd_ms: 1500, flags: 0 }.to_frame(0, 401);
+    let (typ_r, hello_r) = std::thread::scope(|sc| {
+        let h = sc.spawn(|| d.call_raw(&typ));
+        std::thread::sleep(Duration::from_millis(300));
+        let hr = d.call_raw(&hello);
+        (h.join().unwrap(), hr)
+    });
+    let new_session = hello_r.as_ref().ok().and_then(|r| espmouse_proto::cmd::HelloInfo::decode(&r.data)).map(|h| h.session);
+    t.check("HELLO during TYPE -> new session", new_session.is_some_and(|s| s != old_session), &hello_r);
+    // the old TYPE ends with ABORTED reason 6 (new session) before the HELLO reply
+    let ok = matches!(status_of(&typ_r), Some((Status::Aborted, false, ref data)) if data.first() == Some(&(AbortReason::NewSession as u8)));
+    t.check("old action -> ABORTED reason 6 (new session)", ok, &typ_r);
+    let again = d.call_raw(&typ);
+    t.check("its retransmission in the old session -> STALE_SESSION, never re-run", matches!(status_of(&again), Some((Status::StaleSession, _, _))), &again);
+    d.hello(1500)?;
+    let s = get_status(d)?;
+    t.check("after new session: slot empty, keyboard empty", s.slot_state == 0 && s.keys == [0; 6], &s);
+
+    println!("DTR drop = host gone (SPEC 5.5)");
+    let r = d.call(&Command::Keys { mods: 0, keys: [F24, 0, 0, 0, 0, 0] });
+    t.check("KEYS F24 held", matches!(status_of(&r), Some((Status::Ok, _, _))), &r);
+    d.set_dtr(false)?;
+    std::thread::sleep(Duration::from_millis(100));
+    d.set_dtr(true)?;
+    std::thread::sleep(Duration::from_millis(50));
+    let r = d.call(&Command::Ping);
+    t.check("after DTR drop the session is gone -> STALE_SESSION", matches!(status_of(&r), Some((Status::StaleSession, _, _))), &r);
+    d.hello(1500)?;
+    let s = get_status(d)?;
+    t.check("DTR drop released F24", s.keys == [0; 6], &s);
+
+    if long {
+        println!("max hold (30 s, SPEC 5.5)");
+        let r = d.call(&Command::Keys { mods: 0, keys: [F24, 0, 0, 0, 0, 0] });
+        t.check("KEYS F24 held", matches!(status_of(&r), Some((Status::Ok, _, _))), &r);
+        let t0 = Instant::now();
+        let ev = d.wait_event(Duration::from_secs(35), |e| matches!(e, Event::MaxHold { .. }));
+        let after = t0.elapsed().as_millis();
+        t.check("EVT_MAX_HOLD after ~30 s", ev.is_some() && (29_500..=31_000).contains(&after), (ev, after));
+        let s = get_status(d)?;
+        t.check("max hold released F24", s.keys == [0; 6], &s);
+    }
+
+    println!("\n{} passed, {} failed", t.passed, t.failed);
+    Ok(t.failed == 0)
+}
+
+/// Interactive: the emergency stop and the physical re-arm (SPEC 5.5). Needs a person.
+fn boot_test(d: &mut Device) -> Result<bool, Error> {
+    let mut t = Report { passed: 0, failed: 0 };
+    let f24 = |n: usize| (0..n).map(|_| (0u8, F24)).collect::<Vec<_>>();
+    let h = d.hello(1500)?;
+    if !h.armed {
+        println!(
+            "Urządzenie jest rozbrojone (reset_reason {}): przytrzymaj BOOT 2 s, żeby je uzbroić, i uruchom test ponownie.",
+            h.reset_reason
+        );
+        return Ok(false);
+    }
+    println!("1/2: za chwilę ruszy długie wpisywanie F24 (5 s). Wciśnij KRÓTKO przycisk BOOT w ciągu 5 s.");
+    let typ = Command::Type { per_key_ms: 100, pairs: f24(48) };
+    let r = d.call(&typ);
+    let killed = d.wait_event(Duration::from_secs(1), |e| matches!(e, Event::Kill { armed: false }));
+    let ok = matches!(status_of(&r), Some((Status::Aborted, false, ref data)) if data.first() == Some(&(AbortReason::Boot as u8)));
+    t.check("BOOT: TYPE -> ABORTED reason 2", ok, &r);
+    t.check("BOOT: EVT_KILL armed=0", killed.is_some(), killed);
+    let s = get_status(d)?;
+    t.check("BOOT: disarmed, keyboard empty", !s.armed && s.keys == [0; 6], &s);
+    let m = d.call(&Command::MoveRel { dx: 0, dy: 0 });
+    t.check("disarmed: action -> DISARMED", matches!(status_of(&m), Some((Status::Disarmed, _, _))), &m);
+    let h2 = d.hello(1500)?;
+    t.check("a new HELLO does not re-arm", !h2.armed, &h2);
+
+    println!("2/2: PRZYTRZYMAJ BOOT przez 2 s (masz 20 s).");
+    let armed = d.wait_event(Duration::from_secs(20), |e| matches!(e, Event::Kill { armed: true }));
+    t.check("BOOT held 2 s: EVT_KILL armed=1", armed.is_some(), armed);
+    let m = d.call(&Command::MoveRel { dx: 0, dy: 0 });
+    t.check("re-armed: action -> OK", matches!(status_of(&m), Some((Status::Ok, _, _))), &m);
+
+    println!("
+{} passed, {} failed", t.passed, t.failed);
+    Ok(t.failed == 0)
+}
