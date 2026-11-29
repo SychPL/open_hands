@@ -115,3 +115,33 @@ fn owner_disconnect_releases_then_frees_the_lease() {
     assert_eq!(port.0.lock().unwrap().fw.buttons, 0);
     begin(&esp, 2);
 }
+
+#[test]
+fn type_maps_first_then_sends_frames_of_48() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    port.clear();
+    let r = call(&esp, 1, "esp_type", json!({"text": "\u{1F600}a", "control_id": c})).unwrap_err();
+    assert_eq!((&r["error"], &r["characters"]), (&json!("unmappable_text"), &json!(["\u{1F600}"])));
+    assert!(port.sent().is_empty(), "nothing typed");
+    let r = call(&esp, 1, "esp_type", json!({"text": "a".repeat(100), "per_key_ms": 2, "control_id": c})).unwrap();
+    assert_eq!((&r["steps_done"], &r["characters"]), (&json!(100), &json!(100)));
+    let frames: Vec<usize> = port.sent().iter().map(|c| match c {
+        Command::Type { pairs, .. } => pairs.len(),
+        c => panic!("{c:?}"),
+    }).collect();
+    assert_eq!(frames, [48, 48, 4]);
+}
+
+#[test]
+fn type_aborted_mid_frame_counts_the_keys_sent() {
+    let (esp, _) = esp();
+    let c = begin(&esp, 1);
+    let t = spawn(&esp, 1, "esp_type", json!({"text": "a".repeat(100), "per_key_ms": 20, "control_id": c}), Ctl::new());
+    std::thread::sleep(Duration::from_millis(1200)); // into the second frame (48 keys = 960 ms)
+    call(&esp, 2, "esp_release_all", json!({})).unwrap();
+    let r = t.join().unwrap().0.unwrap_err();
+    assert_eq!((&r["outcome"], &r["steps_total"]), (&json!("aborted"), &json!(100)));
+    let done = r["steps_done"].as_u64().unwrap();
+    assert!((50..=70).contains(&done), "{r}");
+}

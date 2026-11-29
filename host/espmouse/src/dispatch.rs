@@ -8,13 +8,14 @@ use crate::device::{find_port, Device, Error as DevError};
 use crate::screen::{self, Axis, GRID};
 use crate::keymap;
 use crate::win::{self, Guard, Monitor, Rect};
-use espmouse_proto::cmd::{Command, Event, Reply, Status, StatusInfo};
+use espmouse_proto::cmd::{Command, Event, Reply, Status, StatusInfo, TYPE_MAX_PAIRS};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -120,6 +121,8 @@ pub struct Ctl {
     why: Mutex<Option<&'static str>>,
     /// The ABORT sent for this call; the action joins it before the next one may start.
     abort: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Foreground window this call types into (esp_type): another one in front aborts it.
+    fg: AtomicUsize,
 }
 
 impl Ctl {
@@ -274,8 +277,15 @@ impl Esp {
             }
         }
         match d.call(cmd) {
-            // reason 1 = our ABORT: report why we sent it
-            Ok(r) if r.status == Status::Aborted && r.data.first() == Some(&1) => Err(aborted(self.why().unwrap_or("released"))),
+            // reason 1 = our ABORT: report why we sent it; TYPE also says how many pairs ran
+            Ok(r) if r.status == Status::Aborted => {
+                let done = r.data.get(1).copied().filter(|_| matches!(cmd, Command::Type { .. }));
+                let e = if r.data.first() == Some(&1) { aborted(self.why().unwrap_or("released")) } else { fw(r).err().unwrap() };
+                Err(match done {
+                    Some(n) => e.with("done", n),
+                    None => e,
+                })
+            }
             Ok(r) => fw(r),
             Err(DevError::Io(e)) => {
                 *self.dev.lock().unwrap() = None; // reconnect on the next call
@@ -361,8 +371,12 @@ impl Esp {
         if let Some(c) = run.clone() {
             drop(run);
             let why = match g {
-                Guard::Foreground if !win::foreground_elevated() => return,
-                Guard::Foreground => "elevated_foreground",
+                Guard::Foreground if win::foreground_elevated() => "elevated_foreground",
+                Guard::Foreground => match c.fg.load(Ordering::SeqCst) {
+                    0 => return,
+                    fg if fg == win::foreground() => return,
+                    _ => "focus_changed",
+                },
                 Guard::DesktopSwitch => "secure_desktop",
                 Guard::UserInput => "user_interrupt",
             };
@@ -696,6 +710,7 @@ impl Esp {
             "esp_drag" => arg(args).and_then(|a: DragArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.drag(d, s, a))),
             "esp_scroll" => arg(args).and_then(|a: ScrollArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.scroll(d, a))),
             "esp_keys" => arg(args).and_then(|a: KeysArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.keys(d, a))),
+            "esp_type" => arg(args).and_then(|a: TypeArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.type_text(d, s, ctl, a))),
             "esp_button" => arg(args).and_then(|a: ButtonArgs| {
                 self.action(conn, &Who::control(a.control_id.clone()), ctl, |d, s| self.button(d, s, a))
             }),
@@ -952,6 +967,65 @@ impl Esp {
         }))
     }
 
+    /// SPEC 7.6 esp_type: the whole text is mapped and verified before anything is typed,
+    /// then sent in TYPE frames of up to 48 keys. Between frames: input desktop, foreground
+    /// window and its layout; a foreground change during a frame aborts it (on_guard).
+    fn type_text(&self, d: &Device, st: &StatusInfo, ctl: &Ctl, a: TypeArgs) -> Result<Value, Fail> {
+        let chars = a.text.chars().count();
+        if !(1..=10_000).contains(&chars) {
+            return Err(fail("bad_args", "text must have 1..10000 characters", false));
+        }
+        let per_key_ms = a.per_key_ms.unwrap_or(12);
+        if !(2..=200).contains(&per_key_ms) {
+            return Err(fail("bad_args", "per_key_ms must be 2..200", false));
+        }
+        let caps = st.kbd_leds & 2 != 0; // the LED state Windows sent to the device (SPEC 5.2)
+        let hkl = keymap::foreground_layout();
+        let pairs = keymap::text(&a.text, hkl, caps).map_err(|bad| {
+            fail("unmappable_text", format!("{} character(s) cannot be typed on the current layout", bad.len()), false)
+                .with("characters", bad.iter().map(|c| c.to_string()).collect::<Vec<_>>())
+                .hint("Nothing was typed. Leave those characters out or ask the user to switch the layout.")
+        })?;
+        let fg = win::foreground();
+        ctl.fg.store(fg, Ordering::SeqCst);
+        let total = pairs.len();
+        let stop = |why: &str, done: usize| aborted(why).with("steps_done", done).with("steps_total", total);
+        for (i, frame) in pairs.chunks(TYPE_MAX_PAIRS).enumerate() {
+            let done = i * TYPE_MAX_PAIRS;
+            if i > 0 {
+                if !win::input_desktop().is_some_and(|n| n.eq_ignore_ascii_case("Default")) {
+                    return Err(stop("secure_desktop", done));
+                }
+                if win::foreground() != fg {
+                    return Err(stop("focus_changed", done));
+                }
+                if keymap::foreground_layout() != hkl {
+                    return Err(stop("layout_changed", done));
+                }
+            }
+            self.call(d, &Command::Type { per_key_ms, pairs: frame.to_vec() }).map_err(|Fail(mut e)| {
+                let n = e.as_object_mut().and_then(|o| o.remove("done")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                e["steps_done"] = json!(done + n);
+                e["steps_total"] = json!(total);
+                if done + n > 0 && e.get("outcome").is_none() {
+                    e["outcome"] = json!("failed"); // part of the text went out: a receipt for request_id
+                }
+                Fail(e)
+            })?;
+        }
+        Ok(json!({
+            "outcome": "completed",
+            "action": "type",
+            "characters": chars,
+            "steps_done": total,
+            "steps_total": total,
+            "caps_lock": caps,
+            "layout": format!("{:08x}", hkl as usize),
+            "effect_confirmed": false,
+            "hint": RECEIPT_HINT,
+        }))
+    }
+
     /// A client connection closed (SPEC 7.3): its receipts go; when it owned the lease, the
     /// lease ends, its action is aborted and everything is released.
     /// Blocking: the release is done before the lease is free for anyone else.
@@ -1155,6 +1229,19 @@ pub struct KeysArgs {
     /// Allow the foreground window to change between steps (e.g. alt+tab in a sequence).
     /// Default false: a change stops the sequence with focus_changed.
     allow_focus_change: Option<bool>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TypeArgs {
+    /// Text to type, 1..10000 characters, through the keyboard layout of the foreground
+    /// window. "\n" = Enter, "\t" = Tab. Characters the layout cannot type (emoji, dead-key
+    /// combinations, other scripts) fail the whole call before anything is typed.
+    text: String,
+    /// Time per key, 2..200 ms (default 12). Use 30 or more for remote desktops, virtual
+    /// machines and Electron apps.
+    per_key_ms: Option<u16>,
     #[serde(flatten)]
     who: Who,
 }

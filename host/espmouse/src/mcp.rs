@@ -6,6 +6,7 @@
 use crate::device::Error as DevError;
 use crate::dispatch::{
     fail, ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MoveArgs, ScrollArgs,
+    TypeArgs,
 };
 use crate::leader::{self, ConnectError, Remote};
 use crate::win;
@@ -77,6 +78,10 @@ fn tools() -> Vec<Tool> {
              [\"ctrl+a\", \"delete\"]. Letters follow the layout of the foreground window. The keyboard is never left \
              held. In a sequence a foreground window change stops it (focus_changed, with steps_done) unless \
              allow_focus_change. For text use esp_type.",
+        ),
+        tool::<TypeArgs>(
+            "esp_type",
+            "Type text on the hardware keyboard through the layout of the foreground window (Caps Lock is              compensated, never toggled). The whole text is checked first: unmappable_text lists characters that              cannot be typed and nothing is typed. Stops with focus_changed or layout_changed (steps_done = keys              sent) when the foreground window or its layout changes. Click into the target field first and check              the screen afterwards.",
         ),
         tool::<CalibrateArgs>(
             "esp_calibrate",
