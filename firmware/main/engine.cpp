@@ -42,7 +42,7 @@ const char* TAG = "engine";
 
 enum AbortReason : uint8_t { kAbortCmd = 1, kBoot = 2, kWatchdog = 3, kMaxHold = 4, kUsb = 5, kNewSession = 6 };
 constexpr uint8_t kFaultNeutral = 1;
-constexpr uint8_t kFwVersion[3] = {0, 1, 0};
+constexpr uint8_t kFwVersion[3] = {0, 2, 0};
 
 struct Slot {
     bool used;

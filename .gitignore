@@ -1,5 +1,6 @@
 # build outputs
 host/target/
+dist/
 spike/firmware/build_*/
 spike/firmware/managed_components/
 spike/firmware/*.log

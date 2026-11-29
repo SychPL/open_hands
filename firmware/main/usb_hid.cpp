@@ -128,6 +128,7 @@ std::atomic<uint32_t> g_neutral_epoch{0};
 void usb_event(tinyusb_event_t* event, void* arg) {
     (void)arg;
     if (event->id != TINYUSB_EVENT_RESUMED) g_epoch.fetch_add(1);  // attach, detach, suspend
+    if (event->id == TINYUSB_EVENT_DETACHED) g_kbd_leds.store(0);  // LED state unknown until the host sends it
 }
 
 void cdc_rx_cb(int itf, cdcacm_event_t* event) {
@@ -189,8 +190,11 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     (void)instance;
     if (report_type != HID_REPORT_TYPE_OUTPUT || report_id != espmouse::usb::RID_KBD || bufsize == 0) return;
     // depending on the TinyUSB version the report ID may still be the first byte
-    espmouse::usb::g_kbd_leds.store(bufsize >= 2 ? buffer[1] : buffer[0]);
+    const uint8_t leds = bufsize >= 2 ? buffer[1] : buffer[0];
+    // b0..b4 the LEDs, b7 = a LED report arrived since the host mounted us (SPEC 5.2)
+    espmouse::usb::g_kbd_leds.store(static_cast<uint8_t>((leds & 0x1F) | 0x80));
 }
+
 
 void tud_hid_report_complete_cb(uint8_t instance, uint8_t const* report, uint16_t len) {
     (void)instance;
