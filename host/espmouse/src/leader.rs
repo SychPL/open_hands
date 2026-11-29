@@ -147,7 +147,11 @@ async fn serve_conn(esp: Arc<Esp>, pipe: NamedPipeServer, conn: Conn) {
             let _ = tx.send(json!({"id": id, "ok": ok, "result": result}).to_string() + "\n");
         });
     }
-    // calls still running may grant a lease to this connection: disconnect after them
+    // the client is gone: stop its calls (no further steps run for nobody), wait for them,
+    // since they may still grant a lease to this connection, then disconnect
+    for ctl in calls.lock().unwrap().values() {
+        esp.interrupt(Some(ctl), "disconnected");
+    }
     while tasks.join_next().await.is_some() {}
     let _ = tokio::task::spawn_blocking(move || esp.disconnect(conn)).await;
     drop(tx);
@@ -243,12 +247,14 @@ impl Remote {
             let Fail(v) = fail("control_lost", "the leader process is gone; the next call elects a new one", true);
             return Err(v);
         }
+        let mut orx = orx;
         tokio::select! {
-            r = orx => r.unwrap_or_else(|_| Err(link_lost())),
+            r = &mut orx => return r.unwrap_or_else(|_| Err(link_lost())),
             _ = cancelled => {
                 let _ = self.tx.send(json!({"cancel": id}).to_string() + "\n");
-                Err(json!({"error": "aborted", "abort_reason": "cancelled", "retryable": false}))
             }
         }
+        // the leader stops the call; its real result tells the caller what to undo, if anything
+        orx.await.unwrap_or_else(|_| Err(link_lost()))
     }
 }

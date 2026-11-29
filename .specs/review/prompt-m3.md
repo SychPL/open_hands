@@ -6,9 +6,9 @@ Przeczytaj:
 - host/espmouse/src/leader.rs (elekcja lidera: plik blokady, named pipe z DACL, weryfikacja SID serwera, protokol JSON w liniach) i mcp.rs (front rmcp: lider albo klient pipe'a, ponowna elekcja, anulowanie MCP), win.rs (Win32: pulpit, integrity level, GetAsyncKeyState, WinEvent hooki, Raw Input), keymap.rs, screen.rs, device.rs,
 - host/proto/src/cmd.rs (komendy, limity) - tylko jako odniesienie.
 
-Na sprzecie przechodza: tools/hil_m3.py --long (25/25: kliki, drag, scroll, button, keys, user_input_active, anulowanie MCP, max hold -> held_input_released, request_id, plik kalibracji), tools/leader_e2e.py (17/17: trzy procesy, lease miedzy procesami, release przez innego klienta, zabicie lidera w trakcie akcji, ponowna elekcja) i tools/mcp_e2e.py (ruchy 0 px). Nie byly jeszcze testowane na sprzecie: prompt UAC (secure desktop), okno administratora (elevated_foreground), fizyczna mysz w trakcie akcji (Raw Input user_interrupt).
+Na sprzecie przechodza: tools/hil_m3.py --long (25/25: kliki, drag, scroll, button, keys, user_input_active, anulowanie MCP, max hold -> held_input_released, request_id, plik kalibracji), tools/leader_e2e.py (17/17: trzy procesy, lease miedzy procesami, release przez innego klienta, zabicie lidera w trakcie akcji, ponowna elekcja) i tools/mcp_e2e.py (ruchy 0 px). Z udzialem czlowieka przeszly tools/hil_guards.py i hil_uac_probe.py: fizyczna mysz w trakcie akcji i dragu -> user_interrupt, przy przytrzymanym przycisku -> natychmiastowe zwolnienie i user_interrupt, monit UAC -> secure_desktop w trakcie i przed akcja, okno administratora -> elevated_foreground.
 
-To jest runda r2. Twoje znaleziska z r1 sa w .specs/review/codex-m3-r1.md (wszystkie uznane i poprawione w commicie 15f9406). Najpierw sprawdz, czy sa zamkniete, potem szukaj nowych problemow, takze w leader.rs.
+To jest runda r3 (ostatnia). Twoje znaleziska z r1 i r2 sa w .specs/review/codex-m3-r1.md i codex-m3-r2.md (wszystkie uznane; poprawki w commitach 15f9406 i 9a585c4). Najpierw sprawdz, czy znaleziska r2 sa zamkniete, potem szukaj nowych problemow.
 
 Poza zakresem tej rundy (M4 albo pozniej - nie zglaszaj braku): komendy CLI przez lidera, regulator wzgledny poza zasiegiem abs, esp_type, esp_screenshot, esp_input_status, audit log, config.toml.
 

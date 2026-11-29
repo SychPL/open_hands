@@ -920,12 +920,17 @@ impl Esp {
         let hkl = keymap::foreground_layout();
         let taps = steps.iter().map(|s| keymap::parse(s, hkl)).collect::<Result<Vec<_>, _>>().map_err(|e| fail("bad_args", e, false))?;
         let fg = win::foreground();
-        for (i, &(mods, key)) in taps.iter().enumerate() {
+        for (i, step) in steps.iter().enumerate() {
+            let (mut mods, mut key) = taps[i];
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(30)); // let the app react to the last step
                 if !a.allow_focus_change.unwrap_or(false) && win::foreground() != fg {
                     return Err(aborted("focus_changed").with("steps_done", i).with("steps_total", taps.len()));
                 }
+                // a window reached with allow_focus_change may have another layout
+                (mods, key) = keymap::parse(step, keymap::foreground_layout()).map_err(|e| {
+                    fail("layout_changed", e, false).with("steps_done", i).with("steps_total", taps.len())
+                })?;
             }
             self.call(d, &Command::Tap { mods, key, hold_ms }).map_err(|Fail(mut e)| {
                 e["steps_done"] = json!(i);

@@ -129,6 +129,35 @@ def lctrl(down):
     ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
 
 
+def cancel_leaves_nothing(m, cid, t):
+    """Cancel right after sending: the call either never ran or ran and was undone (the
+    client never sees its reply), so no button stays down and no lease is orphaned."""
+    unknown = []  # held buttons the client got no reply for
+    for _ in range(5):
+        i, q = m.start("tools/call", {"name": "esp_button", "arguments": {"button": "left", "state": "down", "control_id": cid}})
+        m.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": i}})
+        time.sleep(0.3)
+        if not q.empty():  # the cancel came after the reply: the client knows it holds the button
+            m.tool("esp_button", button="left", state="up", control_id=cid)
+            continue
+        s = m.rpc("tools/call", {"name": "esp_status", "arguments": {}})["result"]["structuredContent"]
+        unknown += s["device"]["buttons_held"]
+        m.tool("esp_move", x=t.cx, y=t.cy, control_id=cid)  # takes a held_input_released note, if any
+    check("a cancelled esp_button down without a reply never leaves the button held", not unknown, unknown)
+    t.events()
+    m.tool("esp_control", operation="end", control_id=cid)
+    orphans = 0
+    for _ in range(5):
+        i, q = m.start("tools/call", {"name": "esp_control", "arguments": {"operation": "begin", "task_id": "cancelled"}})
+        m.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": i}})
+        time.sleep(0.2)
+        if not q.empty():  # replied before the cancel: a lease the client knows, give it back
+            m.tool("esp_control", operation="end", control_id=q.get()["result"]["structuredContent"]["control_id"])
+        orphans += m.tool("esp_control", operation="status")[0]["lease"] is not None
+    check("a cancelled esp_control begin without a reply leaves no lease behind", orphans == 0, orphans)
+    return m.tool("esp_control", operation="begin", task_id="hil m3")[0]["control_id"]
+
+
 def main():
     t = Target()
     box = [Mcp()]  # run() swaps in a new server process for the restart check
@@ -225,6 +254,8 @@ def run(box, t):
     k = t.events()
     check("cancelled F24: pressed and released once", len(ev(k, "key", keysym="F24")) == 1 and len(ev(k, "keyup", keysym="F24")) == 1, k)
     check("no reply to the cancelled request", q.empty())
+    cid = cancel_leaves_nothing(m, cid, t)
+
 
     if LONG:
         print("max hold (30 s) -> held_input_released")

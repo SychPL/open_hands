@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 
 fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) -> Tool {
     Tool::new(name, description, schema_for_type::<T>())
@@ -164,25 +165,29 @@ impl ServerHandler for Front {
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (name, args) = (req.name.to_string(), Value::Object(req.arguments.unwrap_or_default()));
-        let (r, role, leader_pid) = match self.backend().await {
-            Err(v) => (Err(v), "none", 0),
-            Ok(Backend::Remote(remote)) => (remote.call(&name, args, ctx.ct.cancelled()).await, "client", remote.leader_pid),
-            Ok(Backend::Local(esp)) => {
-                let ctl = Ctl::new();
-                let watch = {
-                    let (esp, ctl, ct) = (esp.clone(), ctl.clone(), ctx.ct.clone());
-                    tokio::spawn(async move {
-                        ct.cancelled().await;
-                        esp.interrupt(Some(&ctl), "cancelled");
-                    })
-                };
-                let name = name.clone();
-                let r = tokio::task::spawn_blocking(move || esp.call_tool(LOCAL, &name, args, &ctl)).await;
-                watch.abort();
-                let r = r.unwrap_or_else(|e| Err(json!({"error": "internal", "message": e.to_string(), "retryable": false})));
-                (r, "leader", std::process::id() as u64)
-            }
+        let backend = self.backend().await;
+        let (role, leader_pid) = match &backend {
+            Err(_) => ("none", 0),
+            Ok(Backend::Remote(remote)) => ("client", remote.leader_pid),
+            Ok(Backend::Local(_)) => ("leader", std::process::id() as u64),
         };
+        let r = match &backend {
+            Err(v) => Err(v.clone()),
+            Ok(b) => call(b, &name, args.clone(), Some(&ctx.ct)).await,
+        };
+        // A cancel that lands after the call finished makes rmcp drop this reply, so the client
+        // never learns what it got. For the two calls that leave state behind (a lease, a held
+        // button) wait a moment for a cancel already on its way, then undo (SPEC 8).
+        // ponytail: a cancel later than the grace period but processed before rmcp sends the
+        // reply is not covered (microseconds inside rmcp's event loop).
+        if let (Ok(b), Ok(v)) = (&backend, &r) {
+            if let Some((tool, undo)) = undo_for(&name, &args, v) {
+                let late = tokio::time::timeout(Duration::from_millis(50), ctx.ct.cancelled()).await.is_ok();
+                if late {
+                    let _ = call(b, tool, undo, None).await;
+                }
+            }
+        }
         Ok(match r {
             Ok(mut v) => {
                 if name == "esp_status" {
@@ -198,6 +203,40 @@ impl ServerHandler for Front {
 
 /// The leader's own stdio client.
 const LOCAL: Conn = 0;
+
+/// One tool call through the backend; `ct` = MCP cancellation of this call.
+async fn call(b: &Backend, name: &str, args: Value, ct: Option<&CancellationToken>) -> Result<Value, Value> {
+    let ct = ct.cloned().unwrap_or_default();
+    match b {
+        Backend::Remote(remote) => remote.call(name, args, ct.cancelled()).await,
+        Backend::Local(esp) => {
+            let ctl = Ctl::new();
+            let watch = {
+                let (esp, ctl) = (esp.clone(), ctl.clone());
+                tokio::spawn(async move {
+                    ct.cancelled().await;
+                    esp.interrupt(Some(&ctl), "cancelled");
+                })
+            };
+            let (esp, name) = (esp.clone(), name.to_string());
+            let r = tokio::task::spawn_blocking(move || esp.call_tool(LOCAL, &name, args, &ctl)).await;
+            watch.abort();
+            r.unwrap_or_else(|e| Err(json!({"error": "internal", "message": e.to_string(), "retryable": false})))
+        }
+    }
+}
+
+/// The call that undoes a successful call whose reply the client will not see: a granted
+/// lease or a button left down.
+fn undo_for(name: &str, args: &Value, result: &Value) -> Option<(&'static str, Value)> {
+    match (name, args["operation"].as_str(), args["state"].as_str()) {
+        ("esp_control", Some("begin"), _) => Some(("esp_control", json!({"operation": "end", "control_id": result["control_id"]}))),
+        ("esp_button", _, Some("down")) => {
+            Some(("esp_button", json!({"button": args["button"], "state": "up", "control_id": args["control_id"]})))
+        }
+        _ => None,
+    }
+}
 
 pub fn run(port: Option<String>) -> Result<bool, DevError> {
     win::set_dpi_aware();

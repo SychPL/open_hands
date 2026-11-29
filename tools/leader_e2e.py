@@ -71,6 +71,31 @@ def run(t, a, procs):
     r2, _, _ = b.tool("esp_click", x=cx, y=cy, request_id="leader-r1", control_id=cb)
     check("request_id through the pipe: one click", r == r2 and len(ev(t.events(), "down", b=1)) == 1, (r, r2))
 
+    print("cancel through the pipe")
+    cb = hil_m3.cancel_leaves_nothing(b, cb, t)
+
+    print("a client dies during its key sequence")
+    d = Mcp(name="D")
+    procs.append(d)
+    b.tool("esp_control", operation="end", control_id=cb)
+    cd = d.tool("esp_control", operation="begin", task_id="D task")[0]["control_id"]
+    d.tool("esp_click", x=cx, y=cy, control_id=cd)  # focus the target
+    t.events()
+    d.start("tools/call", {"name": "esp_keys", "arguments": {"sequence": ["f24"] * 6, "hold_ms": 400, "control_id": cd}})
+    time.sleep(0.6)
+    d.p.kill()
+    procs.remove(d)
+    time.sleep(3)
+    k = ev(t.events(), "keyup", keysym="F24")
+    check("the leader stops the dead client's sequence (1-2 of 6 steps ran)", 1 <= len(k) <= 2, len(k))
+    for _ in range(20):
+        r, err, _ = b.tool("esp_control", operation="begin", task_id="B task")
+        if not err:
+            break
+        time.sleep(0.05)
+    check("the dead client's lease is freed", not err, r)
+    cb = r.get("control_id")
+
     print("the leader dies during B's action")
     box = {}
     th = threading.Thread(target=lambda: box.update(r=b.tool("esp_keys", combo="f24", hold_ms=2000, control_id=cb)))
