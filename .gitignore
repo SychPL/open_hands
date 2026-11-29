@@ -1,0 +1,11 @@
+# build outputs
+host/target/
+spike/firmware/build_*/
+spike/firmware/managed_components/
+spike/firmware/*.log
+firmware/build*/
+firmware/managed_components/
+firmware/components/protocol/test/build/
+__pycache__/
+# review transcripts (raw tool output)
+.specs/review/*.txt
