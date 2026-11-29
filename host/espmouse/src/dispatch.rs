@@ -630,6 +630,9 @@ impl Esp {
         };
         let (x0, x1) = (edge(0, mid)?.0, edge(screen::HID_MAX, mid)?.0);
         let (y0, y1) = (edge(mid, 0)?.1, edge(mid, screen::HID_MAX)?.1);
+        if win::monitors() != monitors {
+            return Err(bad("the display layout changed during the calibration".into()));
+        }
         let reach = screen::reachable(x0, x1, y0, y1, win::virtual_screen());
         let c = Calib { x, y, reach, monitors, mac, residual, verified: true };
         let mut st = self.st.lock().unwrap();
@@ -699,6 +702,9 @@ impl Esp {
             } else if let Some(cur) = &mut self.st.lock().unwrap().calib {
                 cur.verified = true;
             }
+        }
+        if let Some(k) = &ctl {
+            display_unchanged(k, &win::monitors())?; // once more, right before the caller clicks
         }
         let (after, hid) = (shot.p, shot.hid);
         let (dx, dy) = (after.0 - x, after.1 - y);
