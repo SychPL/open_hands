@@ -1,0 +1,29 @@
+{
+  "counts": {
+    "vk87_down": 1,
+    "vk87_up": 1
+  },
+  "ok_keys": true,
+  "led_reports_delta": 2,
+  "ok_led": true,
+  "led_after_enumeration": true,
+  "status": {
+    "variant": "A",
+    "mounted": 1,
+    "suspended": 0,
+    "dtr": 1,
+    "rts": 1,
+    "leds": 1,
+    "led_reports": 7,
+    "mounts": 5,
+    "suspends": 4,
+    "resumes": 0,
+    "sent": 3165,
+    "completed": 3165,
+    "notready": 0,
+    "buttons": 0,
+    "auto_neutral": 1,
+    "reset_reason": 11,
+    "uptime_ms": 324997
+  }
+}

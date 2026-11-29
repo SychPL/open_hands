@@ -1,0 +1,226 @@
+{
+  "target_px": [
+    2140,
+    316
+  ],
+  "results": [
+    {
+      "test": "klik L",
+      "ok": true,
+      "expect": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "counts": {
+        "vk0d_up": 1,
+        "L_down": 1,
+        "L_up": 1
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    },
+    {
+      "test": "double L",
+      "ok": true,
+      "expect": {
+        "L_down": 2,
+        "L_up": 2
+      },
+      "counts": {
+        "L_down": 2,
+        "L_up": 2
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    },
+    {
+      "test": "drag rel",
+      "ok": true,
+      "expect": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "counts": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "marks": [
+        [
+          2373,
+          316
+        ]
+      ],
+      "after": [
+        2373,
+        316
+      ],
+      "release_jump_px": 0,
+      "moved_px": 233
+    },
+    {
+      "test": "drag abs",
+      "ok": true,
+      "expect": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "counts": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "marks": [
+        [
+          2257,
+          316
+        ]
+      ],
+      "after": [
+        2257,
+        316
+      ],
+      "release_jump_px": 0,
+      "moved_px": 117
+    },
+    {
+      "test": "drag abs->rel",
+      "ok": true,
+      "expect": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "counts": {
+        "L_down": 1,
+        "L_up": 1
+      },
+      "marks": [
+        [
+          2187,
+          316
+        ],
+        [
+          2252,
+          359
+        ]
+      ],
+      "after": [
+        2252,
+        359
+      ],
+      "release_jump_px": 0,
+      "moved_px": 112,
+      "rel_step_px": [
+        65,
+        43
+      ]
+    },
+    {
+      "test": "klik R + Esc",
+      "ok": true,
+      "expect": {
+        "R_down": 1,
+        "R_up": 1
+      },
+      "counts": {
+        "R_down": 1,
+        "R_up": 1,
+        "vk1b_down": 1,
+        "vk1b_up": 1
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    },
+    {
+      "test": "klik M",
+      "ok": true,
+      "expect": {
+        "M_down": 1,
+        "M_up": 1
+      },
+      "counts": {
+        "M_down": 1,
+        "M_up": 1
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    },
+    {
+      "test": "back + forward",
+      "ok": true,
+      "expect": {
+        "X_down": 2,
+        "X_up": 2
+      },
+      "counts": {
+        "X_down": 2,
+        "X_up": 2
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    },
+    {
+      "test": "scroll V",
+      "ok": true,
+      "expect": {
+        "wheel": 2
+      },
+      "counts": {
+        "wheel": 2
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    },
+    {
+      "test": "scroll H",
+      "ok": true,
+      "expect": {
+        "hwheel": 2
+      },
+      "counts": {
+        "hwheel": 2
+      },
+      "marks": [],
+      "after": [
+        2140,
+        316
+      ]
+    }
+  ],
+  "ok": true,
+  "status": {
+    "variant": "A",
+    "mounted": 1,
+    "suspended": 0,
+    "dtr": 1,
+    "rts": 1,
+    "leds": 1,
+    "led_reports": 4,
+    "mounts": 4,
+    "suspends": 3,
+    "resumes": 0,
+    "sent": 3159,
+    "completed": 3159,
+    "notready": 0,
+    "buttons": 0,
+    "auto_neutral": 1,
+    "reset_reason": 11,
+    "uptime_ms": 303034
+  }
+}

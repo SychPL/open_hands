@@ -1,0 +1,10 @@
+menu "espmouse S0 spike"
+
+    config SPIKE_ABS_WITH_BUTTONS
+        bool "Variant B: absolute collection declares 5 buttons (always sent as 0)"
+        default n
+        help
+            Variant A (default) declares X/Y only in report ID 1.
+            Use variant B only if Windows does not accept variant A as an absolute mouse.
+
+endmenu
