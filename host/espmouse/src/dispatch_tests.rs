@@ -10,7 +10,7 @@ const F24: u8 = 0x73;
 fn esp() -> (Arc<Esp>, SimPort) {
     let port = SimPort::new();
     let mut d = Device::with_port(Box::new(port.clone())).unwrap();
-    d.hello(WD_MS).unwrap();
+    d.hello(wd_ms()).unwrap();
     let esp = Esp::new(None);
     *esp.dev.lock().unwrap() = Some(Arc::new(d));
     (Arc::new(esp), port)
@@ -144,4 +144,18 @@ fn type_aborted_mid_frame_counts_the_keys_sent() {
     assert_eq!((&r["outcome"], &r["steps_total"]), (&json!("aborted"), &json!(100)));
     let done = r["steps_done"].as_u64().unwrap();
     assert!((50..=70).contains(&done), "{r}");
+}
+
+#[test]
+fn screenshot_coordinates_for_another_display_layout_do_not_run() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    port.clear();
+    let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c, "display_check": "0123456789abcdef"})).unwrap_err();
+    assert_eq!(r["error"], "stale_screenshot");
+    assert!(port.sent().is_empty());
+    let now = crate::shot::display_generation();
+    assert!(call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c, "display_check": now})).is_ok());
+    let r = call(&esp, 1, "esp_move", json!({"x": 1, "y": 1, "coords": "screenshot", "control_id": c})).unwrap_err();
+    assert_eq!(r["error"], "bad_args", "the leader never takes untranslated screenshot coordinates");
 }

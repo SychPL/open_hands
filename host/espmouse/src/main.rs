@@ -1,5 +1,9 @@
-//! espmouse host CLI: `mcp`, `ports`, `status`, `selftest`.
+//! espmouse host CLI: `mcp`, `ports`, `status`, `release`, `calibrate`, `selftest`.
+//! status/release/calibrate go through the running leader, or make this process a
+//! temporary leader (SPEC 7.3); selftest needs the device to itself.
 
+mod audit;
+mod config;
 mod device;
 mod dispatch;
 mod keymap;
@@ -20,15 +24,20 @@ const F24: u8 = 0x73; // harmless key for tests: no default action on Windows
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone());
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let cfg = config::get();
+    if let Some(e) = config::error() {
+        eprintln!("espmouse: {} ignored, using the defaults: {e}", config::path().display());
+    }
+    let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone()).or_else(|| (cfg.port != "auto").then(|| cfg.port.clone()));
     let result = match args.first().map(String::as_str) {
         Some("mcp") => mcp::run(port),
         Some("ports") => ports(),
-        Some("status") => open(port).and_then(|mut d| status(&mut d)),
-        Some("selftest") if args.iter().any(|a| a == "--boot") => open(port).and_then(|mut d| boot_test(&mut d)),
-        Some("selftest") => open(port).and_then(|mut d| selftest(&mut d, args.iter().any(|a| a == "--long"))),
+        Some(c @ ("status" | "release" | "calibrate")) => mcp::cli(port, c, flag("--force")),
+        Some("selftest") if flag("--boot") => exclusive(port).and_then(|mut d| boot_test(&mut d)),
+        Some("selftest") => exclusive(port).and_then(|mut d| selftest(&mut d, flag("--long"))),
         _ => {
-            eprintln!("usage: espmouse <mcp | ports | status | selftest [--long | --boot]> [--port COMx]");
+            eprintln!("usage: espmouse <mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]> [--port COMx]");
             return ExitCode::from(2);
         }
     };
@@ -40,6 +49,14 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The device for the self-tests, which send raw frames: only while no leader owns it.
+fn exclusive(port: Option<String>) -> Result<Device, Error> {
+    let lock = leader::try_lock()
+        .ok_or_else(|| Error::Io("an espmouse MCP server is the leader and owns the device; close its host first".into()))?;
+    std::mem::forget(lock); // no leader may start while the self-test runs
+    open(port)
 }
 
 fn open(port: Option<String>) -> Result<Device, Error> {
@@ -66,13 +83,6 @@ fn ports() -> Result<bool, Error> {
 fn get_status(d: &Device) -> Result<StatusInfo, Error> {
     let r = d.call(&Command::GetStatus)?;
     StatusInfo::decode(&r.data).ok_or_else(|| Error::Io(format!("bad STATUS reply {r:?}")))
-}
-
-fn status(d: &mut Device) -> Result<bool, Error> {
-    let h = d.hello(1500)?;
-    println!("hello: {h:?}");
-    println!("status: {:?}", get_status(d)?);
-    Ok(true)
 }
 
 struct Report {

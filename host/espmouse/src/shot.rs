@@ -32,7 +32,7 @@ pub struct ScreenshotArgs {
     monitor: Option<usize>,
     /// Or a region in physical screen pixels; it must lie on one monitor.
     region: Option<Rect>,
-    /// Largest image width in px, 100..3840 (default 1568). Never scaled up.
+    /// Largest image width in px, 100..3840 (default 1568, config screenshot_max_width). Never scaled up.
     max_width: Option<u32>,
     /// jpeg (default) or png.
     format: Option<Format>,
@@ -43,7 +43,8 @@ pub struct ScreenshotArgs {
 struct Shot {
     id: String,
     origin: (i32, i32),
-    scale: f64,
+    /// image px per screen px, per axis: the height is rounded, so they differ slightly
+    scale: (f64, f64),
     w: i32,
     h: i32,
     monitors: Vec<Monitor>,
@@ -57,6 +58,11 @@ fn generation(m: &[Monitor]) -> u64 {
     let mut h = DefaultHasher::new();
     m.hash(&mut h);
     h.finish()
+}
+
+/// Fingerprint of the current monitor layout (`display_generation` of a screenshot).
+pub fn display_generation() -> String {
+    format!("{:016x}", generation(&win::monitors()))
 }
 
 impl Shots {
@@ -83,7 +89,7 @@ impl Shots {
             }
             (None, None) => monitors.iter().find(|m| m.rect.contains(0, 0)).or(monitors.first()).map(|m| m.rect).ok_or_else(|| fail("device_error", "no monitor found", false))?,
         };
-        let max_w = a.max_width.unwrap_or(1568);
+        let max_w = a.max_width.unwrap_or(crate::config::get().screenshot_max_width);
         if !(100..=3840).contains(&max_w) {
             return Err(fail("bad_args", "max_width must be 100..3840", false));
         }
@@ -109,7 +115,7 @@ impl Shots {
             "hint": "Pass coords \"screenshot\" and this screenshot_id to position tools to use image pixels.",
         });
         let mut q = self.0.lock().unwrap();
-        q.push_back(Shot { id, origin: (area.x, area.y), scale, w, h, monitors });
+        q.push_back(Shot { id, origin: (area.x, area.y), scale: (scale, h as f64 / area.h as f64), w, h, monitors });
         if q.len() > KEEP {
             q.pop_front();
         }
@@ -141,15 +147,17 @@ impl Shots {
             if !(0..s.w as i64).contains(&x) || !(0..s.h as i64).contains(&y) {
                 return Err(fail("bad_args", format!("({x}, {y}) is outside the {}x{} screenshot", s.w, s.h), false));
             }
-            let px = |i: i64, o: i32| o + ((i as f64 + 0.5) / s.scale).floor() as i32;
+            let px = |i: i64, o: i32, scale: f64| o + ((i as f64 + 0.5) / scale).floor() as i32;
             aimed[kx] = json!(x);
             aimed[ky] = json!(y);
-            args[kx] = json!(px(x, s.origin.0));
-            args[ky] = json!(px(y, s.origin.1));
+            args[kx] = json!(px(x, s.origin.0, s.scale.0));
+            args[ky] = json!(px(y, s.origin.1, s.scale.1));
         }
         let o = args.as_object_mut().unwrap();
         o.remove("coords");
         o.remove("screenshot_id");
+        // the leader checks it again right before the action, after any wait for its turn
+        o.insert("display_check".into(), json!(format!("{:016x}", generation(&s.monitors))));
         Ok(Some(aimed))
     }
 }
@@ -221,7 +229,7 @@ mod tests {
 
     fn with_shot(origin: (i32, i32), scale: f64, w: i32, h: i32) -> Shots {
         let s = Shots::default();
-        s.0.lock().unwrap().push_back(Shot { id: "s1".into(), origin, scale, w, h, monitors: win::monitors() });
+        s.0.lock().unwrap().push_back(Shot { id: "s1".into(), origin, scale: (scale, scale), w, h, monitors: win::monitors() });
         s
     }
 
@@ -230,7 +238,7 @@ mod tests {
         let s = with_shot((-1920, 100), 0.5, 960, 540);
         let mut a = json!({"x": 10, "y": 0, "coords": "screenshot", "screenshot_id": "s1", "control_id": "c"});
         let aimed = s.to_screen(&mut a).unwrap().unwrap();
-        assert_eq!(a, json!({"x": -1920 + 21, "y": 101, "control_id": "c"}));
+        assert_eq!(a, json!({"x": -1920 + 21, "y": 101, "control_id": "c", "display_check": display_generation()}));
         assert_eq!((&aimed["x"], &aimed["screenshot_id"]), (&json!(10), &json!("s1")));
         let mut d = json!({"from_x": 0, "from_y": 0, "to_x": 959, "to_y": 539, "coords": "screenshot", "screenshot_id": "s1"});
         s.to_screen(&mut d).unwrap();
@@ -239,6 +247,16 @@ mod tests {
         let mut a = json!({"x": 7, "y": 99, "coords": "screenshot", "screenshot_id": "s1"});
         one.to_screen(&mut a).unwrap();
         assert_eq!((&a["x"], &a["y"]), (&json!(7), &json!(99)));
+    }
+
+    #[test]
+    fn rounded_height_has_its_own_scale() {
+        // 3840x2160 at width 100: height 56 (not 56.25), so the last row centres near y 2140
+        let s = Shots::default();
+        s.0.lock().unwrap().push_back(Shot { id: "s1".into(), origin: (0, 0), scale: (100.0 / 3840.0, 56.0 / 2160.0), w: 100, h: 56, monitors: win::monitors() });
+        let mut a = json!({"x": 99, "y": 55, "coords": "screenshot", "screenshot_id": "s1"});
+        s.to_screen(&mut a).unwrap();
+        assert_eq!((&a["x"], &a["y"]), (&json!(3820), &json!(2140)));
     }
 
     #[test]

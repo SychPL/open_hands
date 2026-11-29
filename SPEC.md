@@ -147,7 +147,7 @@ model → host MCP (stdio) → connector → shared daemon (Node, :47192, Stream
 
 - **Dlaczego przyciski tylko w ID 2:** Windows wystawia każdą kolekcję Mouse jako osobne urządzenie i liczy zbocza przycisków osobno dla każdego z nich. Przyciski raportowane w obu kolekcjach dałyby podwójne `down`/`up` (np. fałszywy double-click). Raport abs zawsze niesie pozycję, więc zmiana przycisków przez ID 1 po ruchu względnym przeniosłaby kursor z powrotem na starą pozycję abs. Dlatego klik = `MOVE_ABS` (ID 1), potem przyciski raportem ID 2 z `dx=dy=0`.
 - Dokładne bajty deskryptora powstają w S0 i trafiają do `testvectors/hid_descriptor.hex`. Firmware ma test, że deskryptor jest z nimi identyczny.
-- Stan LED klawiatury z output reportu trafia do `STATUS` i `EVT_KBD_LEDS`. Czy Windows wysyła stan LED zaraz po enumeracji, sprawdza S0. Dopóki firmware nie dostał żadnego raportu LED, stan Caps jest nieznany i `esp_type` zwraca `caps_state_unknown` (hint: poproś użytkownika o dwukrotne wciśnięcie Caps Lock). `GetKeyState` nie jest fallbackiem, bo w wątku lidera w tle bywa nieaktualny.
+- Stan LED klawiatury z output reportu trafia do `STATUS` i `EVT_KBD_LEDS`. Czy Windows wysyła stan LED zaraz po enumeracji, sprawdza S0. Firmware od 0.2.0 ustawia w `kbd_leds` bit 7, gdy od zamontowania przyszedł raport LED (odłączenie USB go czyści); bity 0-4 to diody. Dopóki firmware nie dostał żadnego raportu LED, stan Caps jest nieznany i `esp_type` zwraca `caps_state_unknown` (hint: poproś użytkownika o dwukrotne wciśnięcie Caps Lock). `GetKeyState` nie jest fallbackiem, bo w wątku lidera w tle bywa nieaktualny.
 - Composite z report ID nie działa w trybie boot protocol (BIOS/UEFI/część KVM). To świadome ograniczenie v1.
 
 ### 5.3 Transport
@@ -263,7 +263,7 @@ Slot czyści **wyłącznie** nowe `HELLO` (nowa sesja). Każde inne przerwanie (
 |---|---|---|---|
 | 0x01 | HELLO | `proto_min u8, proto_max u8, wd_ms u16, flags u8` (5) | `proto u8, fw u8×3, caps u32, mac[6], max_payload u16, armed u8, boot_id u32, session u16, reset_reason u8` |
 | 0x02 | PING | – (0) | `uptime_ms u32` |
-| 0x03 | STATUS | – (0) | `armed u8, buttons u8, mods u8, keys[6], kbd_leds u8, usb u8 (b0 mounted, b1 suspended), slot_seq u16, slot_state u8 (0 pusty, 1 w toku, 2 zakończony), slot_status u8, last_evt u8, uptime_ms u32, boot_id u32, reset_reason u8` |
+| 0x03 | STATUS | – (0) | `armed u8, buttons u8, mods u8, keys[6], kbd_leds u8 (b0-4 diody, b7 raport LED odebrany, fw ≥ 0.2.0), usb u8 (b0 mounted, b1 suspended), slot_seq u16, slot_state u8 (0 pusty, 1 w toku, 2 zakończony), slot_status u8, last_evt u8, uptime_ms u32, boot_id u32, reset_reason u8` |
 | 0x04 | ABORT | – (0) | – |
 | 0x05 | RELEASE_ALL | – (0) | – |
 | 0x10 | MOVE_ABS | `x u16, y u16` (4) | – |
@@ -385,7 +385,8 @@ espmouse/
 - `esp_screenshot(monitor | region{x,y,w,h w px ekranu}, max_width=1568, format=jpeg|png, quality=80, cursor=false)` → MCP `image` + `{screenshot_id, origin_x, origin_y, scale, width, height, display_generation}`.
   - `origin_*` = lewy górny róg uchwyconego obszaru w px ekranu, `scale = width / szerokość_obszaru_px` (jednakowa w obu osiach).
   - Region musi leżeć na jednym monitorze, inaczej `bad_args`.
-- Narzędzia pozycyjne przyjmują `coords: "screen" | "screenshot"` + `screenshot_id`. Mapowanie: `screen = origin + round(img / scale)`. Zmiana `display_generation` od zrzutu → `stale_screenshot`. Lider pamięta 16 ostatnich zrzutów (LRU), starszy → `unknown_screenshot`.
+- Narzędzia pozycyjne przyjmują `coords: "screen" | "screenshot"` + `screenshot_id`. Mapowanie: piksel obrazu `i` pokrywa ekran `[i/scale, (i+1)/scale)`, cel to jego środek: `screen = origin + floor((img + 0.5) / scale)`. Zmiana układu monitorów od zrzutu → `stale_screenshot` (`display_generation` = skrót listy monitorów). Pamiętanych jest 16 ostatnich zrzutów, starszy → `unknown_screenshot`.
+- Zrzuty i tłumaczenie współrzędnych żyją w procesie frontu MCP, nie w liderze: obraz nie przechodzi przez pipe, `screenshot_id` jest prywatny dla klienta, a lider odrzuca `coords: "screenshot"` (`bad_args`), bo dostaje już piksele ekranu. Domyślny zrzut: monitor główny. Parametr `cursor` nie jest zaimplementowany (kursor nie jest rysowany).
 - Zrzut nie wymaga lease.
 
 ### 7.6 Tekst i skróty
@@ -401,7 +402,7 @@ espmouse/
   8. Stan Caps Lock: z LED firmware (§5.2), odświeżany `STATUS` tuż przed wpisywaniem. **Host nigdy nie przełącza Caps Lock.**
   9. Podział na ramki `TYPE` po ≤48 par. Między ramkami działają strażnicy secure desktop i fg oraz kontrola, że HKL okna fg się nie zmienił (zmiana → `ABORT`, `layout_changed`). Przerwanie → `steps_done`.
 - `per_key_ms`: 2..200, domyślnie 12. W opisie narzędzia rekomendacja ≥30 dla RDP/VM/Electron. Bez adaptacji w v1.
-- IME (CJK) i znaki z dead keys są poza v1, co opisuje dokumentacja.
+- IME (CJK) i znaki składane przez dead keys (np. `ê` jako `^` + `e`) są poza v1, co opisuje dokumentacja. Wyjątek: znak, który jest własnym znakiem martwego klawisza (np. `~` na polskim programisty), idzie jako ten klawisz + Spacja.
 - **`esp_keys(combo | sequence[], hold_ms)`:** notacja `"ctrl+shift+esc"`, `"win+r"`, `"alt+f4"`, sekwencje `["ctrl+a","delete"]`. Nazwy klawiszy specjalnych → HID usage (`keymap.rs`). Litery i cyfry w skrótach mapowane przez layout (`VkKeyScanExW`), więc `ctrl+z` trafia w klawisz z literą Z na każdym layoucie.
 
 ---
@@ -469,7 +470,7 @@ Opisy narzędzi muszą jasno mówić modelowi: współrzędne są w pikselach ek
 
 ## 9. Konfiguracja
 
-`%APPDATA%\espmouse\config.toml` (+ zmienne `ESPMOUSE_*`):
+`%APPDATA%\espmouse\config.toml` (+ zmienne `ESPMOUSE_<KLUCZ>`, np. `ESPMOUSE_LEASE_IDLE_S=60`; wygrywają z plikiem, `--port` wygrywa z obydwoma). Nieznany klucz, zły typ albo wartość spoza zakresu → cała konfiguracja odrzucona, obowiązują wartości domyślne, a `esp_status` pokazuje `config_error` (literówka nie może wyłączyć strażnika). Zakresy: `watchdog_ms` 500..10000, `lease_idle_s` 10..86400, `type_per_key_ms` 2..200, `tolerance_px` 0..50, `screenshot_max_width` 100..3840. Przy `allow_*` receipt ma `guards_degraded: true`.
 
 ```toml
 port = "auto"            # albo "COM7"

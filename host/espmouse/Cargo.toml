@@ -19,6 +19,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
   "Win32_System_LibraryLoader",
   "Win32_System_Pipes",
   "Win32_System_StationsAndDesktops",
@@ -32,3 +33,4 @@ windows-sys = { version = "0.61", features = [
 base64 = "0.23.1"
 png = "0.18.1"
 jpeg-encoder = "0.7.1"
+toml = "1.2.3"

@@ -166,6 +166,40 @@ impl Front {
     }
 }
 
+/// CLI status / release [--force] / calibrate (SPEC 7.3): through the leader, or as a
+/// temporary leader when none runs. Prints the result as JSON.
+pub fn cli(port: Option<String>, cmd: &str, force: bool) -> Result<bool, DevError> {
+    win::set_dpi_aware();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| DevError::Io(e.to_string()))?;
+    rt.block_on(async {
+        let b = elect(port).await.map_err(|v| DevError::Io(v.to_string()))?;
+        match &b {
+            Backend::Local(_) => eprintln!("espmouse: no leader running, acting as a temporary leader"),
+            Backend::Remote(r) => eprintln!("espmouse: through the leader, PID {}", r.leader_pid),
+        }
+        let r = match (cmd, force) {
+            ("status", _) => call(&b, "esp_status", json!({}), None).await,
+            ("release", true) => call(&b, "cli_release_force", json!({}), None).await,
+            ("release", false) => call(&b, "esp_release_all", json!({}), None).await,
+            _ => {
+                let begin = json!({"operation": "begin", "task_id": "espmouse calibrate (CLI)"});
+                match call(&b, "esp_control", begin, None).await {
+                    Ok(v) => {
+                        let id = v["control_id"].clone();
+                        let r = call(&b, "esp_calibrate", json!({"control_id": id}), None).await;
+                        let _ = call(&b, "esp_control", json!({"operation": "end", "control_id": id}), None).await;
+                        r
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        let ok = r.is_ok();
+        println!("{}", serde_json::to_string_pretty(&r.unwrap_or_else(|e| e)).unwrap_or_default());
+        Ok(ok)
+    })
+}
+
 impl ServerHandler for Front {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -186,6 +220,10 @@ impl ServerHandler for Front {
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (name, mut args) = (req.name.to_string(), Value::Object(req.arguments.unwrap_or_default()));
+        if !tools().iter().any(|t| t.name == name) {
+            // the leader also serves CLI-only calls (cli_release_force): not for agents
+            return Ok(CallToolResult::structured_error(fail("bad_args", format!("unknown tool {name}"), false).0).into());
+        }
         if name == "esp_screenshot" {
             // needs neither the device nor the leader
             let r = serde_json::from_value(args)

@@ -19,8 +19,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const WD_MS: u16 = 1500;
-const LEASE_IDLE: Duration = Duration::from_secs(300);
+fn wd_ms() -> u16 {
+    crate::config::get().watchdog_ms
+}
+fn lease_idle() -> Duration {
+    Duration::from_secs(crate::config::get().lease_idle_s)
+}
+fn tolerance(t: Option<i32>) -> i32 {
+    t.unwrap_or(crate::config::get().tolerance_px)
+}
 const RECEIPT_TTL: Duration = Duration::from_secs(300);
 /// How long a key or button the user holds may delay an action (SPEC 7.3 user_input_active).
 const USER_INPUT_WAIT: Duration = Duration::from_millis(500);
@@ -124,6 +131,8 @@ pub struct Ctl {
     abort: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// Foreground window this call types into (esp_type): another one in front aborts it.
     fg: AtomicUsize,
+    /// Monitor layout the screenshot coordinates of this call were translated for.
+    display: Mutex<Option<String>>,
 }
 
 impl Ctl {
@@ -252,7 +261,7 @@ impl Esp {
             None => find_port().map_err(dev_fail)?,
         };
         let mut d = Device::open(&name).map_err(dev_fail)?;
-        d.hello(WD_MS).map_err(dev_fail)?;
+        d.hello(wd_ms()).map_err(dev_fail)?;
         let d = Arc::new(d);
         *g = Some(d.clone());
         drop(g); // lock order: `dev` is never held while taking another lock
@@ -372,12 +381,15 @@ impl Esp {
         if let Some(c) = run.clone() {
             drop(run);
             let why = match g {
-                Guard::Foreground if win::foreground_elevated() => "elevated_foreground",
+                Guard::Foreground if win::foreground_elevated() && !crate::config::get().allow_elevated_foreground => {
+                    "elevated_foreground"
+                }
                 Guard::Foreground => match c.fg.load(Ordering::SeqCst) {
                     0 => return,
                     fg if fg == win::foreground() => return,
                     _ => "focus_changed",
                 },
+                Guard::DesktopSwitch if crate::config::get().allow_secure_desktop => return,
                 Guard::DesktopSwitch => "secure_desktop",
                 Guard::UserInput => "user_interrupt",
             };
@@ -409,14 +421,16 @@ impl Esp {
     /// Checks before every input action (SPEC 7.3): input desktop, foreground integrity
     /// level, keys or buttons held in the OS by another device. Returns the firmware STATUS.
     fn guards(&self, d: &Device) -> Result<StatusInfo, Fail> {
+        let cfg = crate::config::get();
         match win::input_desktop() {
             Some(n) if n.eq_ignore_ascii_case("Default") => {}
+            _ if cfg.allow_secure_desktop => {}
             n => {
                 return Err(fail("secure_desktop", format!("input desktop: {}", n.as_deref().unwrap_or("not accessible")), false)
                     .hint("A lock screen or UAC prompt is up. Ask the user."))
             }
         }
-        if win::foreground_elevated() {
+        if win::foreground_elevated() && !cfg.allow_elevated_foreground {
             return Err(fail("elevated_foreground", "the foreground window runs at a higher integrity level", false)
                 .hint("An administrator window is in the foreground; its input is hidden from the guards. Ask the user."));
         }
@@ -440,7 +454,7 @@ impl Esp {
 
     fn check_lease(&self, conn: Conn, control_id: &str) -> Result<(), Fail> {
         let mut st = self.st.lock().unwrap();
-        if st.lease.as_ref().is_some_and(|l| l.last.elapsed() > LEASE_IDLE) {
+        if st.lease.as_ref().is_some_and(|l| l.last.elapsed() > lease_idle()) {
             st.lease = None;
         }
         match &mut st.lease {
@@ -516,7 +530,7 @@ impl Esp {
                 let _ = d.call(&Command::ReleaseAll); // released before anything else may run
                 Err(n) // once, and the action does not run
             }
-            None => self.guards(&d).and_then(|st| f(&d, &st)),
+            None => display_unchanged(ctl).and_then(|_| self.guards(&d)).and_then(|st| f(&d, &st)),
         };
         let mut run = self.running.lock().unwrap();
         *run = None;
@@ -528,8 +542,15 @@ impl Esp {
             }
             // a report sent between our last check and the ABORT would stay: neutral again
             let _ = d.call(&Command::ReleaseAll);
-            if r.is_ok() {
-                r = Err(aborted(why)); // ABORT went out after the last report
+            if let Ok(v) = &r {
+                // ABORT went out after the last report: report the abort, keep the progress
+                let mut e = aborted(why);
+                for k in ["steps_done", "steps_total"] {
+                    if let Some(n) = v.get(k) {
+                        e = e.with(k, n);
+                    }
+                }
+                r = Err(e);
             }
         }
         if let Err(Fail(v)) = &mut r {
@@ -546,8 +567,14 @@ impl Esp {
             "generation": self.st.lock().unwrap().generation,
             "duration_ms": t0.elapsed().as_millis() as u64,
         });
+        let cfg = crate::config::get();
         match &mut r {
-            Ok(v) | Err(Fail(v)) => v["device"] = info,
+            Ok(v) | Err(Fail(v)) => {
+                v["device"] = info;
+                if cfg.allow_secure_desktop || cfg.allow_elevated_foreground {
+                    v["guards_degraded"] = json!(true); // SPEC 7.3: a guard is switched off in config.toml
+                }
+            }
         }
         if let Some(l) = &mut self.st.lock().unwrap().lease {
             l.last = Instant::now();
@@ -691,6 +718,14 @@ impl Esp {
 
     /// Run one tool call from connection `conn`; Err is the SPEC 10 error object.
     pub fn call_tool(&self, conn: Conn, tool: &str, args: Value, ctl: &Arc<Ctl>) -> Result<Value, Value> {
+        let (t0, logged) = (Instant::now(), args.clone());
+        let r = self.run_tool(conn, tool, args, ctl);
+        crate::audit::record(conn, tool, &logged, &r, t0.elapsed());
+        r
+    }
+
+    fn run_tool(&self, conn: Conn, tool: &str, args: Value, ctl: &Arc<Ctl>) -> Result<Value, Value> {
+        *ctl.display.lock().unwrap() = args["display_check"].as_str().map(String::from);
         fn arg<T: DeserializeOwned>(v: Value) -> Result<T, Fail> {
             serde_json::from_value(v).map_err(|e| fail("bad_args", e.to_string(), false))
         }
@@ -709,7 +744,7 @@ impl Esp {
                 self.control(conn, a)
             }),
             "esp_move" => arg(args).and_then(|a: MoveArgs| {
-                self.action(conn, &a.who, ctl, |d, _| self.move_to(d, "move", a.x, a.y, a.tolerance_px.unwrap_or(1)))
+                self.action(conn, &a.who, ctl, |d, _| self.move_to(d, "move", a.x, a.y, tolerance(a.tolerance_px)))
             }),
             "esp_click" => arg(args).and_then(|a: ClickArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.click(d, s, a))),
             "esp_drag" => arg(args).and_then(|a: DragArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.drag(d, s, a))),
@@ -723,6 +758,7 @@ impl Esp {
                 self.action(conn, &Who::control(a.control_id), ctl, |d, _| self.calib(d, true).map(|c| c.json()))
             }),
             "esp_release_all" => self.release_all(conn),
+            "cli_release_force" => self.force_release(conn),
             _ => Err(fail("bad_args", format!("unknown tool {tool}"), false)),
         };
         r.map_err(|Fail(v)| v)
@@ -745,7 +781,7 @@ impl Esp {
                     "usb_ready": st.as_ref().map(|s| s.usb != 0),
                     "buttons_held": st.as_ref().map(|s| names(s.buttons, &BUTTON_NAMES)),
                     "mods_held": st.as_ref().map(|s| names(s.mods, &MOD_NAMES)),
-                    "caps_lock": st.as_ref().map(|s| s.kbd_leds & 2 != 0),
+                    "caps_lock": st.as_ref().filter(|s| caps_known(&d, s) != Some(false)).map(|s| s.kbd_leds & 2 != 0),
                 })
             }
             Err(Fail(e)) => e,
@@ -755,19 +791,20 @@ impl Esp {
             "device": device,
             "generation": st.generation,
             "calibration": st.calib.as_ref().map(|c| c.json()),
-            "lease": st.lease.as_ref().filter(|l| l.last.elapsed() <= LEASE_IDLE).map(|l| l.json()),
+            "lease": st.lease.as_ref().filter(|l| l.last.elapsed() <= lease_idle()).map(|l| l.json()),
             "monitors": win::monitors(),
             "virtual_screen": win::virtual_screen(),
             "cursor": xy(win::cursor()),
             "input_desktop": win::input_desktop(),
             "foreground_elevated": win::foreground_elevated(),
             "recent_events": st.events,
+            "config": {"path": crate::config::path(), "error": crate::config::error(), "values": format!("{:?}", crate::config::get())},
         })
     }
 
     fn control(&self, conn: Conn, a: ControlArgs) -> Result<Value, Fail> {
         let mut st = self.st.lock().unwrap();
-        if st.lease.as_ref().is_some_and(|l| l.last.elapsed() > LEASE_IDLE) {
+        if st.lease.as_ref().is_some_and(|l| l.last.elapsed() > lease_idle()) {
             st.lease = None;
         }
         match a.operation {
@@ -780,7 +817,7 @@ impl Esp {
                     let control_id = token();
                     let now = Instant::now();
                     st.lease = Some(Lease { conn, control_id: control_id.clone(), task_id: task_id.clone(), since: now, last: now });
-                    Ok(json!({"control_id": control_id, "task_id": task_id, "lease_idle_s": LEASE_IDLE.as_secs()}))
+                    Ok(json!({"control_id": control_id, "task_id": task_id, "lease_idle_s": lease_idle().as_secs()}))
                 }
             },
             Operation::End => match st.lease.as_ref().map(|l| Some(&l.control_id) == a.control_id.as_ref() && l.conn == conn) {
@@ -811,7 +848,7 @@ impl Esp {
         let button = not_held(a.button.unwrap_or(Button::Left), st)?;
         let mods = mod_mask(a.modifiers.as_deref());
         let mut v = match (a.x, a.y) {
-            (Some(x), Some(y)) => self.move_to(d, "click", x, y, a.tolerance_px.unwrap_or(1))?,
+            (Some(x), Some(y)) => self.move_to(d, "click", x, y, tolerance(a.tolerance_px))?,
             (None, None) => {
                 let p = xy(win::cursor());
                 json!({"outcome": "completed", "action": "click", "cursor_before": p, "cursor_after": p,
@@ -840,7 +877,7 @@ impl Esp {
         if duration_ms > 10_000 {
             return Err(fail("bad_args", "duration_ms must be 0..10000", false));
         }
-        let tol = a.tolerance_px.unwrap_or(1);
+        let tol = tolerance(a.tolerance_px);
         let (mut v, c, (x0, y0)) = self.move_hid(d, "drag", a.from_x, a.from_y, tol)?;
         if !c.reach.contains(a.to_x, a.to_y) {
             return Err(fail("out_of_bounds", format!("({}, {}) is outside the reachable area", a.to_x, a.to_y), false)
@@ -891,7 +928,7 @@ impl Esp {
             return Err(fail("bad_args", "amount must be 1..20", false));
         }
         let mut v = match (a.x, a.y) {
-            (Some(x), Some(y)) => self.move_to(d, "scroll", x, y, a.tolerance_px.unwrap_or(1))?,
+            (Some(x), Some(y)) => self.move_to(d, "scroll", x, y, tolerance(a.tolerance_px))?,
             (None, None) => json!({"outcome": "completed", "action": "scroll", "cursor_after": xy(win::cursor()),
                                    "effect_confirmed": false, "hint": RECEIPT_HINT}),
             _ => return Err(fail("bad_args", "give both x and y or neither", false)),
@@ -980,33 +1017,38 @@ impl Esp {
         if !(1..=10_000).contains(&chars) {
             return Err(fail("bad_args", "text must have 1..10000 characters", false));
         }
-        let per_key_ms = a.per_key_ms.unwrap_or(12);
+        let per_key_ms = a.per_key_ms.unwrap_or(crate::config::get().type_per_key_ms);
         if !(2..=200).contains(&per_key_ms) {
             return Err(fail("bad_args", "per_key_ms must be 2..200", false));
         }
+        if caps_known(d, st) == Some(false) {
+            return Err(fail("caps_state_unknown", "Windows has not sent the keyboard LED state to the device yet", true)
+                .hint("Ask the user to press Caps Lock twice, then retry."));
+        }
         let caps = st.kbd_leds & 2 != 0; // the LED state Windows sent to the device (SPEC 5.2)
+        // the window and layout the text is meant for; from here a foreground change aborts
+        let fg = win::foreground();
+        ctl.fg.store(fg, Ordering::SeqCst);
         let hkl = keymap::foreground_layout();
         let pairs = keymap::text(&a.text, hkl, caps).map_err(|bad| {
             fail("unmappable_text", format!("{} character(s) cannot be typed on the current layout", bad.len()), false)
                 .with("characters", bad.iter().map(|c| c.to_string()).collect::<Vec<_>>())
                 .hint("Nothing was typed. Leave those characters out or ask the user to switch the layout.")
         })?;
-        let fg = win::foreground();
-        ctl.fg.store(fg, Ordering::SeqCst);
         let total = pairs.len();
         let stop = |why: &str, done: usize| aborted(why).with("steps_done", done).with("steps_total", total);
         for (i, frame) in pairs.chunks(TYPE_MAX_PAIRS).enumerate() {
             let done = i * TYPE_MAX_PAIRS;
-            if i > 0 {
-                if !win::input_desktop().is_some_and(|n| n.eq_ignore_ascii_case("Default")) {
-                    return Err(stop("secure_desktop", done));
-                }
-                if win::foreground() != fg {
-                    return Err(stop("focus_changed", done));
-                }
-                if keymap::foreground_layout() != hkl {
-                    return Err(stop("layout_changed", done));
-                }
+            // before every frame, the first one too (mapping a long text takes a moment)
+            let desk = win::input_desktop().is_some_and(|n| n.eq_ignore_ascii_case("Default"));
+            if !desk && !crate::config::get().allow_secure_desktop {
+                return Err(stop("secure_desktop", done));
+            }
+            if win::foreground() != fg {
+                return Err(stop("focus_changed", done));
+            }
+            if keymap::foreground_layout() != hkl {
+                return Err(stop("layout_changed", done));
             }
             self.call(d, &Command::Type { per_key_ms, pairs: frame.to_vec() }).map_err(|Fail(mut e)| {
                 let n = e.as_object_mut().and_then(|o| o.remove("done")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -1052,6 +1094,18 @@ impl Esp {
         st.held = 0;
     }
 
+    /// CLI `release --force` (SPEC 7.3): esp_release_all, and the lease ends whoever holds
+    /// it (the owner's next call gets control_lost).
+    fn force_release(&self, conn: Conn) -> Result<Value, Fail> {
+        self.release_all(conn)?;
+        let _one = self.act.lock().unwrap();
+        let mut st = self.st.lock().unwrap();
+        let ended = st.lease.take().map(|l| l.json());
+        st.held = 0;
+        st.note = None;
+        Ok(json!({"released": true, "lease_ended": ended}))
+    }
+
     /// Always allowed, for anyone (SPEC 7.3): ABORT + RELEASE_ALL; the lease stays.
     fn release_all(&self, conn: Conn) -> Result<Value, Fail> {
         let by_owner = |me: &Self| me.st.lock().unwrap().lease.as_ref().is_none_or(|l| l.conn == conn);
@@ -1069,6 +1123,23 @@ impl Esp {
         }
         Ok(json!({"released": true}))
     }
+}
+
+/// Screenshot coordinates (translated by the MCP front) need the monitor layout of the
+/// screenshot: checked here, after the call waited for its turn (SPEC 7.5).
+fn display_unchanged(ctl: &Ctl) -> Result<(), Fail> {
+    match ctl.display.lock().unwrap().as_deref() {
+        Some(g) if g != crate::shot::display_generation() => Err(fail("stale_screenshot", "the display layout changed since the screenshot", false)
+            .hint("Take a new screenshot.")),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the device has the LED state from Windows: firmware 0.2.0+ sets kbd_leds bit 7
+/// once a LED report arrived since mount; older firmware cannot tell (None).
+fn caps_known(d: &Device, st: &StatusInfo) -> Option<bool> {
+    let fw = d.hello.as_ref()?.fw;
+    (fw >= [0, 2, 0]).then_some(st.kbd_leds & 0x80 != 0)
 }
 
 fn mod_mask(m: Option<&[Modifier]>) -> u8 {
