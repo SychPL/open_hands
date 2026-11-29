@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -116,18 +115,22 @@ fn names(mask: u8, table: &[&'static str]) -> Vec<&'static str> {
 
 /// Abort switch of one tool call: the first reason set wins.
 #[derive(Default)]
-pub struct Ctl(Mutex<Option<&'static str>>);
+pub struct Ctl {
+    why: Mutex<Option<&'static str>>,
+    /// The ABORT sent for this call; the action joins it before the next one may start.
+    abort: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
 
 impl Ctl {
     pub fn new() -> Arc<Ctl> {
         Arc::default()
     }
     fn set(&self, why: &'static str) -> bool {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.why.lock().unwrap();
         g.is_none() && g.replace(why).is_none()
     }
     fn get(&self) -> Option<&'static str> {
-        *self.0.lock().unwrap()
+        *self.why.lock().unwrap()
     }
 }
 
@@ -212,7 +215,6 @@ pub struct Esp {
     act: Mutex<()>, // one input action at a time; esp_release_all does not take it
     running: Mutex<Option<Arc<Ctl>>>,
     st: Mutex<State>,
-    releasing: AtomicBool,
 }
 
 pub fn token() -> String {
@@ -232,7 +234,6 @@ impl Esp {
             act: Mutex::default(),
             running: Mutex::default(),
             st: Mutex::new(State { saved: load_calibs(), ..State::default() }),
-            releasing: AtomicBool::new(false),
         }
     }
 
@@ -249,6 +250,7 @@ impl Esp {
         d.hello(WD_MS).map_err(dev_fail)?;
         let d = Arc::new(d);
         *g = Some(d.clone());
+        drop(g); // lock order: `dev` is never held while taking another lock
         let mut st = self.st.lock().unwrap();
         st.generation += 1;
         if let Some(c) = &mut st.calib {
@@ -265,6 +267,11 @@ impl Esp {
     }
 
     fn call(&self, d: &Device, cmd: &Command) -> Result<Reply, Fail> {
+        if cmd.is_action() {
+            if let Some(why) = self.why() {
+                return Err(aborted(why)); // a guard or a cancel stopped this call: no further steps
+            }
+        }
         match d.call(cmd) {
             // reason 1 = our ABORT: report why we sent it
             Ok(r) if r.status == Status::Aborted && r.data.first() == Some(&1) => Err(aborted(self.why().unwrap_or("released"))),
@@ -292,9 +299,6 @@ impl Esp {
     }
 
     fn abs(&self, d: &Device, x: u16, y: u16) -> Result<(), Fail> {
-        if let Some(why) = self.why() {
-            return Err(aborted(why)); // stop multi-step moves (calibration, corrections) early
-        }
         self.call(d, &Command::MoveAbs { x, y }).map(|_| ())
     }
 
@@ -337,47 +341,50 @@ impl Esp {
         // set under the `running` lock: either the action sees the reason when it ends, or
         // it has already ended and gets no ABORT
         let first = target.or(run.as_ref()).is_some_and(|c| c.set(why));
-        drop(run);
         if hit && first {
-            if let Some(d) = self.dev.lock().unwrap().clone() {
-                std::thread::spawn(move || d.call(&Command::Abort));
+            let d = self.dev.lock().unwrap().clone();
+            if let (Some(c), Some(d)) = (run.as_ref(), d) {
+                // recorded under the lock too: the action's end joins it, so this ABORT
+                // cannot land in the next action
+                *c.abort.lock().unwrap() = Some(std::thread::spawn(move || {
+                    let _ = d.call(&Command::Abort);
+                }));
             }
         }
     }
 
     /// Guard events from the hook thread (SPEC 7.3); must return quickly. During an action:
     /// abort it. Between calls, while the owner holds a button: release it and tell the owner.
-    pub fn on_guard(self: &Arc<Self>, g: Guard) {
-        let running = self.running.lock().unwrap().is_some();
-        match g {
-            Guard::Foreground if running && win::foreground_elevated() => self.interrupt(None, "elevated_foreground"),
-            Guard::Foreground => {}
-            Guard::DesktopSwitch if running => self.interrupt(None, "secure_desktop"),
-            Guard::DesktopSwitch => self.release_held(|h| held_released(h, "secure_desktop")),
-            Guard::UserInput if running => self.interrupt(None, "user_interrupt"),
-            Guard::UserInput => self.release_held(|h| aborted("user_interrupt").with("released", names(h, &BUTTON_NAMES))),
-        }
-    }
-
-    /// RELEASE_ALL between calls (after any action that started meanwhile), then the note.
-    fn release_held(self: &Arc<Self>, note: fn(u8) -> Fail) {
-        if self.st.lock().unwrap().held == 0 || self.releasing.swap(true, Ordering::SeqCst) {
+    pub fn on_guard(&self, g: Guard) {
+        let run = self.running.lock().unwrap();
+        if run.is_some() {
+            drop(run);
+            match g {
+                Guard::Foreground if !win::foreground_elevated() => {}
+                Guard::Foreground => self.interrupt(None, "elevated_foreground"),
+                Guard::DesktopSwitch => self.interrupt(None, "secure_desktop"),
+                Guard::UserInput => self.interrupt(None, "user_interrupt"),
+            }
             return;
         }
-        let me = self.clone();
-        std::thread::spawn(move || {
-            let _one = me.act.lock().unwrap();
-            let d = me.dev.lock().unwrap().clone();
-            if let Some(d) = d {
-                let _ = d.call(&Command::ReleaseAll);
-            }
-            let mut st = me.st.lock().unwrap();
-            if st.held != 0 {
-                st.note = Some(note(st.held));
-                st.held = 0;
-            }
-            me.releasing.store(false, Ordering::SeqCst);
-        });
+        let note: fn(u8) -> Fail = match g {
+            Guard::Foreground => return,
+            Guard::DesktopSwitch => |h| held_released(h, "secure_desktop"),
+            Guard::UserInput => |h| aborted("user_interrupt").with("released", names(h, &BUTTON_NAMES)),
+        };
+        // the note is set under the `running` lock and an action sets `running` before it
+        // looks at the note: the next action is either aborted above or gets the note
+        let mut st = self.st.lock().unwrap();
+        if st.held == 0 {
+            return;
+        }
+        st.note = Some(note(st.held));
+        st.held = 0;
+        drop(st);
+        drop(run);
+        if let Some(d) = self.dev.lock().unwrap().clone() {
+            std::thread::spawn(move || d.call(&Command::ReleaseAll)); // the note path releases too
+        }
     }
 
     /// Checks before every input action (SPEC 7.3): input desktop, foreground integrity
@@ -458,6 +465,7 @@ impl Esp {
         if let Some(r) = self.replay(conn, who) {
             return r; // the same request_id ran while this call waited for its turn
         }
+        self.check_lease(conn, &who.control_id)?; // the lease may have ended while it waited
         let mut r = self.run(ctl, f);
         if let Some(rid) = &who.request_id {
             match &mut r {
@@ -481,24 +489,36 @@ impl Esp {
         }
         let d = self.device()?;
         self.note_events(&d);
-        if let Some(note) = self.st.lock().unwrap().note.take() {
-            return Err(note); // once, and the action does not run
-        }
         let t0 = Instant::now();
-        *self.running.lock().unwrap() = Some(ctl.clone());
-        let r = self.guards(&d).and_then(|st| f(&d, &st));
+        *self.running.lock().unwrap() = Some(ctl.clone()); // before the note: see on_guard
+        let note = self.st.lock().unwrap().note.take();
+        let mut r = match note {
+            Some(n) => {
+                let _ = d.call(&Command::ReleaseAll); // released before anything else may run
+                Err(n) // once, and the action does not run
+            }
+            None => self.guards(&d).and_then(|st| f(&d, &st)),
+        };
         let mut run = self.running.lock().unwrap();
         *run = None;
-        let mut r = match (r, ctl.get()) {
-            (Ok(_), Some(why)) => Err(aborted(why)), // ABORT went out after the last report
-            (r, _) => r,
-        };
+        let (why, abort) = (ctl.get(), ctl.abort.lock().unwrap().take());
         drop(run);
+        if let Some(why) = why {
+            if let Some(h) = abort {
+                let _ = h.join(); // our ABORT is done before the next action can start
+            }
+            // a report sent between our last check and the ABORT would stay: neutral again
+            let _ = d.call(&Command::ReleaseAll);
+            if r.is_ok() {
+                r = Err(aborted(why)); // ABORT went out after the last report
+            }
+        }
         if let Err(Fail(v)) = &mut r {
-            let mut st = self.st.lock().unwrap();
-            if v["outcome"] == "aborted" && st.held != 0 {
-                v["held_released"] = json!(names(st.held, &BUTTON_NAMES)); // the abort released them
-                st.held = 0;
+            let held = self.st.lock().unwrap().held;
+            if v["outcome"] == "aborted" && held != 0 {
+                // the abort released them; the error says so, and the next call once more
+                v["held_released"] = json!(names(held, &BUTTON_NAMES));
+                self.held_lost(v["abort_reason"].as_str().unwrap_or("aborted"));
             }
         }
         let info = json!({
@@ -657,7 +677,11 @@ impl Esp {
         }
         let r = match tool {
             "esp_status" => Ok(self.status()),
-            "esp_control" => arg(args).and_then(|a| self.control(conn, a)),
+            "esp_control" => arg(args).and_then(|a: ControlArgs| {
+                // end waits for the running action, so a button it presses cannot outlive the lease
+                let _one = (a.operation == Operation::End).then(|| self.act.lock().unwrap());
+                self.control(conn, a)
+            }),
             "esp_move" => arg(args).and_then(|a: MoveArgs| {
                 self.action(conn, &a.who, ctl, |d, _| self.move_to(d, "move", a.x, a.y, a.tolerance_px.unwrap_or(1)))
             }),
@@ -732,10 +756,12 @@ impl Esp {
                     Ok(json!({"control_id": control_id, "task_id": task_id, "lease_idle_s": LEASE_IDLE.as_secs()}))
                 }
             },
-            Operation::End => match &st.lease {
-                Some(l) if Some(&l.control_id) == a.control_id.as_ref() && l.conn == conn => {
+            Operation::End => match st.lease.as_ref().map(|l| Some(&l.control_id) == a.control_id.as_ref() && l.conn == conn) {
+                Some(true) => {
                     st.lease = None;
-                    if std::mem::take(&mut st.held) != 0 {
+                    let held = std::mem::take(&mut st.held);
+                    drop(st);
+                    if held != 0 {
                         // nobody owns the held buttons any more
                         if let Some(d) = self.dev.lock().unwrap().clone() {
                             let _ = d.call(&Command::ReleaseAll);
@@ -743,7 +769,7 @@ impl Esp {
                     }
                     Ok(json!({"released": true}))
                 }
-                Some(_) => Err(fail("control_token_invalid", "control_id does not match the lease", false)),
+                Some(false) => Err(fail("control_token_invalid", "control_id does not match the lease", false)),
                 None => Ok(json!({"released": false})),
             },
             Operation::Status => Ok(json!({"lease": st.lease.as_ref().map(|l| l.json())})),
@@ -908,6 +934,28 @@ impl Esp {
             "effect_confirmed": false,
             "hint": RECEIPT_HINT,
         }))
+    }
+
+    /// A client connection closed (SPEC 7.3): its receipts go; when it owned the lease, the
+    /// lease ends, its action is aborted and everything is released.
+    pub fn disconnect(self: &Arc<Self>, conn: Conn) {
+        let mut st = self.st.lock().unwrap();
+        st.receipts.retain(|(c, _), _| *c != conn);
+        if !st.lease.as_ref().is_some_and(|l| l.conn == conn) {
+            return;
+        }
+        st.lease = None;
+        st.held = 0;
+        drop(st);
+        self.interrupt(None, "disconnected");
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let _one = me.act.lock().unwrap(); // after the aborted action ends
+            let d = me.dev.lock().unwrap().clone();
+            if let Some(d) = d {
+                let _ = d.call(&Command::ReleaseAll);
+            }
+        });
     }
 
     /// Always allowed, for anyone (SPEC 7.3): ABORT + RELEASE_ALL; the lease stays.

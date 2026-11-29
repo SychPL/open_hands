@@ -71,6 +71,18 @@ class Target:
         threading.Thread(target=lambda: [self.q.put(json.loads(l)) for l in self.p.stdout], daemon=True).start()
         self.rect = self.q.get(timeout=10)["ready"]
         self.cx, self.cy = self.rect["x"] + self.rect["w"] // 2, self.rect["y"] + self.rect["h"] // 2
+        # nothing is clicked until our window is really the one under the target point
+        u = ctypes.windll.user32
+        u.WindowFromPoint.restype = ctypes.c_void_p
+        for _ in range(50):
+            pid = ctypes.c_ulong()
+            u.GetWindowThreadProcessId(ctypes.c_void_p(u.WindowFromPoint(ctypes.c_longlong(self.cx | self.cy << 32))), ctypes.byref(pid))
+            if pid.value == self.p.pid:
+                break
+            time.sleep(0.1)
+        else:
+            self.close()
+            sys.exit("the HIL target window is not under its own centre; not clicking anything")
 
     def events(self, settle=0.25):
         time.sleep(settle)
