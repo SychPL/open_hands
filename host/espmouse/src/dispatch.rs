@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,13 +21,20 @@ use std::time::{Duration, Instant};
 
 const WD_MS: u16 = 1500;
 const LEASE_IDLE: Duration = Duration::from_secs(300);
+const RECEIPT_TTL: Duration = Duration::from_secs(300);
 /// How long a key or button the user holds may delay an action (SPEC 7.3 user_input_active).
 const USER_INPUT_WAIT: Duration = Duration::from_millis(500);
 const RECEIPT_HINT: &str = "The receipt does not confirm the effect on screen; verify it before the next step.";
 
 pub type Conn = u64;
-type Px = (i32, i32);
 type Hid = (u16, u16);
+
+/// Result of `goto`: settled cursor, HID position last sent, miss of the first report in px.
+struct Shot {
+    p: (i32, i32),
+    hid: Hid,
+    first_miss: i32,
+}
 
 // ---- errors (SPEC 10) -------------------------------------------------------------------
 
@@ -137,7 +145,9 @@ impl Lease {
     }
 }
 
-#[derive(Clone)]
+/// Per (device, monitor layout); saved to calibration.json and checked by the first
+/// positional action of each device session (`verified`).
+#[derive(Clone, Serialize, Deserialize)]
 struct Calib {
     x: Axis,
     y: Axis,
@@ -145,6 +155,26 @@ struct Calib {
     monitors: Vec<Monitor>,
     mac: [u8; 6],
     residual: f64,
+    #[serde(skip)]
+    verified: bool,
+}
+
+/// `%LOCALAPPDATA%\espmouse` (SPEC 7.3): calibration, leader lock and leader.json.
+pub fn data_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("espmouse")
+}
+
+fn load_calibs() -> Vec<Calib> {
+    std::fs::read(data_dir().join("calibration.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Write `bytes` to `name` in the data dir atomically (temp file + rename).
+pub fn save_atomic(name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, dir.join(name))
 }
 
 impl Calib {
@@ -163,6 +193,10 @@ struct State {
     held: u8,
     /// One-shot error for the owner's next call: its held input was released (SPEC 7.3).
     note: Option<Fail>,
+    /// Calibrations from calibration.json, newest first.
+    saved: Vec<Calib>,
+    /// (connection, request_id) -> receipt of an action that ran, kept RECEIPT_TTL (SPEC 8).
+    receipts: HashMap<(Conn, String), (Instant, Result<Value, Value>)>,
 }
 
 fn held_released(held: u8, reason: &str) -> Fail {
@@ -197,7 +231,7 @@ impl Esp {
             dev: Mutex::default(),
             act: Mutex::default(),
             running: Mutex::default(),
-            st: Mutex::default(),
+            st: Mutex::new(State { saved: load_calibs(), ..State::default() }),
             releasing: AtomicBool::new(false),
         }
     }
@@ -215,7 +249,12 @@ impl Esp {
         d.hello(WD_MS).map_err(dev_fail)?;
         let d = Arc::new(d);
         *g = Some(d.clone());
-        self.st.lock().unwrap().generation += 1;
+        let mut st = self.st.lock().unwrap();
+        st.generation += 1;
+        if let Some(c) = &mut st.calib {
+            c.verified = false; // SPEC 6.5: checked again by the first positional action
+        }
+        drop(st);
         self.held_lost("reconnect"); // the new session started with everything released
         Ok(d)
     }
@@ -393,15 +432,50 @@ impl Esp {
     }
 
     /// Lease, one action at a time, guards, then `f`; the receipt gets the device part.
+    /// A repeated request_id gets the stored receipt instead of running again (SPEC 8).
+    fn replay(&self, conn: Conn, who: &Who) -> Option<Result<Value, Fail>> {
+        let rid = who.request_id.as_ref()?;
+        let mut st = self.st.lock().unwrap();
+        st.receipts.retain(|_, (t, _)| t.elapsed() < RECEIPT_TTL);
+        st.receipts.get(&(conn, rid.clone())).map(|(_, r)| r.clone().map_err(Fail))
+    }
+
+    /// Lease, request_id, one action at a time, guards, then `f`; the receipt gets the
+    /// device part. Receipts of actions that ran (completed, or with an outcome) are kept
+    /// for their request_id.
     fn action(
         &self,
         conn: Conn,
-        control_id: &str,
+        who: &Who,
         ctl: &Arc<Ctl>,
         f: impl FnOnce(&Device, &StatusInfo) -> Result<Value, Fail>,
     ) -> Result<Value, Fail> {
-        self.check_lease(conn, control_id)?;
+        if let Some(r) = self.replay(conn, who) {
+            return r;
+        }
+        self.check_lease(conn, &who.control_id)?;
         let _one = self.act.lock().unwrap();
+        if let Some(r) = self.replay(conn, who) {
+            return r; // the same request_id ran while this call waited for its turn
+        }
+        let mut r = self.run(ctl, f);
+        if let Some(rid) = &who.request_id {
+            match &mut r {
+                Ok(v) | Err(Fail(v)) => v["request_id"] = json!(rid),
+            }
+            let ran = match &r {
+                Ok(_) => true,
+                Err(Fail(v)) => v.get("outcome").is_some(),
+            };
+            if ran {
+                let kept = r.as_ref().map(Value::clone).map_err(|Fail(v)| v.clone());
+                self.st.lock().unwrap().receipts.insert((conn, rid.clone()), (Instant::now(), kept));
+            }
+        }
+        r
+    }
+
+    fn run(&self, ctl: &Arc<Ctl>, f: impl FnOnce(&Device, &StatusInfo) -> Result<Value, Fail>) -> Result<Value, Fail> {
         if let Some(why) = ctl.get() {
             return Err(aborted(why)); // cancelled while waiting for its turn
         }
@@ -446,9 +520,15 @@ impl Esp {
     fn calib(&self, d: &Device, force: bool) -> Result<Calib, Fail> {
         let monitors = win::monitors();
         let mac = d.hello.as_ref().map(|h| h.mac).unwrap_or_default();
-        if let Some(c) = &self.st.lock().unwrap().calib {
-            if !force && c.monitors == monitors && c.mac == mac {
+        if !force {
+            let mut st = self.st.lock().unwrap();
+            let same = |c: &&Calib| c.monitors == monitors && c.mac == mac;
+            if let Some(c) = st.calib.as_ref().filter(same) {
                 return Ok(c.clone());
+            }
+            if let Some(c) = st.saved.iter().find(same).cloned() {
+                st.calib = Some(c.clone()); // from the file: unverified until a move hits
+                return Ok(c);
             }
         }
         let before = win::cursor();
@@ -483,34 +563,44 @@ impl Esp {
         let (x0, x1) = (edge(0, mid)?.0, edge(screen::HID_MAX, mid)?.0);
         let (y0, y1) = (edge(mid, 0)?.1, edge(mid, screen::HID_MAX)?.1);
         let reach = screen::reachable(x0, x1, y0, y1, win::virtual_screen());
-        let c = Calib { x, y, reach, monitors, mac, residual };
-        self.st.lock().unwrap().calib = Some(c.clone());
+        let c = Calib { x, y, reach, monitors, mac, residual, verified: true };
+        let mut st = self.st.lock().unwrap();
+        st.calib = Some(c.clone());
+        st.saved.retain(|s| s.mac != c.mac || s.monitors != c.monitors);
+        st.saved.insert(0, c.clone());
+        st.saved.truncate(8);
+        if let Ok(b) = serde_json::to_vec_pretty(&st.saved) {
+            let _ = save_atomic("calibration.json", &b); // a lost file only costs a recalibration
+        }
+        drop(st);
         if c.reach.contains(before.0, before.1) {
             self.goto(d, &c, before.0, before.1)?; // cursor back where it was
         }
         Ok(c)
     }
 
-    /// Absolute move with up to 2 corrections; returns the settled cursor and the HID
-    /// position last sent (SPEC 7.4).
-    fn goto(&self, d: &Device, c: &Calib, x: i32, y: i32) -> Result<(Px, Hid), Fail> {
+    /// Absolute move with up to 2 corrections (SPEC 7.4).
+    fn goto(&self, d: &Device, c: &Calib, x: i32, y: i32) -> Result<Shot, Fail> {
         if !c.reach.contains(x, y) {
             return Err(fail("out_of_bounds", format!("({x}, {y}) is outside the reachable area"), false)
                 .with("reachable_rect", c.reach));
         }
         let (mut ax, mut ay) = (screen::Aim::new(c.x.inv(x)), screen::Aim::new(c.y.inv(y)));
-        let mut p = (0, 0);
+        let (mut p, mut first_miss) = ((0, 0), 0);
         for i in 0..3 {
             self.abs(d, ax.h, ay.h)?;
             p = win::settled_cursor();
             let (ex, ey) = (x - p.0, y - p.1);
+            if i == 0 {
+                first_miss = ex.abs().max(ey.abs());
+            }
             if (ex, ey) == (0, 0) || i == 2 {
                 break;
             }
             ax.next(ex, c.x.a);
             ay.next(ey, c.y.a);
         }
-        Ok((p, (ax.h, ay.h)))
+        Ok(Shot { p, hid: (ax.h, ay.h), first_miss })
     }
 
     /// Move to (x, y) and build the positional part of the receipt; residual > tolerance fails.
@@ -521,8 +611,19 @@ impl Esp {
     /// `move_to` that also returns the calibration and the HID position that hit the target.
     fn move_hid(&self, d: &Device, action: &str, x: i32, y: i32, tol: i32) -> Result<(Value, Calib, Hid), Fail> {
         let before = win::cursor();
-        let c = self.calib(d, false)?;
-        let (after, hid) = self.goto(d, &c, x, y)?;
+        let mut c = self.calib(d, false)?;
+        let mut shot = self.goto(d, &c, x, y)?;
+        if !c.verified {
+            // a saved or pre-reconnect mapping must hit on the first report; the corrections
+            // would hide a stale one
+            if shot.first_miss > 1 {
+                c = self.calib(d, true)?;
+                shot = self.goto(d, &c, x, y)?;
+            } else if let Some(cur) = &mut self.st.lock().unwrap().calib {
+                cur.verified = true;
+            }
+        }
+        let (after, hid) = (shot.p, shot.hid);
         let (dx, dy) = (after.0 - x, after.1 - y);
         let v = json!({
             "outcome": "completed",
@@ -558,15 +659,17 @@ impl Esp {
             "esp_status" => Ok(self.status()),
             "esp_control" => arg(args).and_then(|a| self.control(conn, a)),
             "esp_move" => arg(args).and_then(|a: MoveArgs| {
-                self.action(conn, &a.control_id, ctl, |d, _| self.move_to(d, "move", a.x, a.y, a.tolerance_px.unwrap_or(1)))
+                self.action(conn, &a.who, ctl, |d, _| self.move_to(d, "move", a.x, a.y, a.tolerance_px.unwrap_or(1)))
             }),
-            "esp_click" => arg(args).and_then(|a: ClickArgs| self.action(conn, &a.control_id.clone(), ctl, |d, s| self.click(d, s, a))),
-            "esp_drag" => arg(args).and_then(|a: DragArgs| self.action(conn, &a.control_id.clone(), ctl, |d, s| self.drag(d, s, a))),
-            "esp_scroll" => arg(args).and_then(|a: ScrollArgs| self.action(conn, &a.control_id.clone(), ctl, |d, _| self.scroll(d, a))),
-            "esp_button" => arg(args).and_then(|a: ButtonArgs| self.action(conn, &a.control_id.clone(), ctl, |d, s| self.button(d, s, a))),
-            "esp_keys" => arg(args).and_then(|a: KeysArgs| self.action(conn, &a.control_id.clone(), ctl, |d, _| self.keys(d, a))),
+            "esp_click" => arg(args).and_then(|a: ClickArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.click(d, s, a))),
+            "esp_drag" => arg(args).and_then(|a: DragArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.drag(d, s, a))),
+            "esp_scroll" => arg(args).and_then(|a: ScrollArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.scroll(d, a))),
+            "esp_keys" => arg(args).and_then(|a: KeysArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.keys(d, a))),
+            "esp_button" => arg(args).and_then(|a: ButtonArgs| {
+                self.action(conn, &Who::control(a.control_id.clone()), ctl, |d, s| self.button(d, s, a))
+            }),
             "esp_calibrate" => arg(args).and_then(|a: CalibrateArgs| {
-                self.action(conn, &a.control_id, ctl, |d, _| self.calib(d, true).map(|c| c.json()))
+                self.action(conn, &Who::control(a.control_id), ctl, |d, _| self.calib(d, true).map(|c| c.json()))
             }),
             "esp_release_all" => self.release_all(conn),
             _ => Err(fail("bad_args", format!("unknown tool {tool}"), false)),
@@ -702,7 +805,7 @@ impl Esp {
             if p == (a.to_x, a.to_y) {
                 return Ok(p);
             }
-            Ok(self.goto(d, &c, a.to_x, a.to_y)?.0) // corrections with the button still down
+            Ok(self.goto(d, &c, a.to_x, a.to_y)?.p) // corrections with the button still down
         };
         let r = pressed();
         // an abort already sent the neutral reports; re-sending BUTTONS would press back
@@ -866,8 +969,8 @@ pub struct MoveArgs {
     y: i32,
     /// Allowed distance from the target in px per axis (default 1).
     tolerance_px: Option<i32>,
-    /// From esp_control begin.
-    control_id: String,
+    #[serde(flatten)]
+    who: Who,
 }
 
 /// Firmware button numbers (SPEC 6.3).
@@ -905,8 +1008,8 @@ pub struct ClickArgs {
     modifiers: Option<Vec<Modifier>>,
     /// Allowed distance from the target in px per axis (default 1); farther = no click.
     tolerance_px: Option<i32>,
-    /// From esp_control begin.
-    control_id: String,
+    #[serde(flatten)]
+    who: Who,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -927,8 +1030,8 @@ pub struct DragArgs {
     modifiers: Option<Vec<Modifier>>,
     /// Allowed distance from both ends in px per axis (default 1).
     tolerance_px: Option<i32>,
-    /// From esp_control begin.
-    control_id: String,
+    #[serde(flatten)]
+    who: Who,
 }
 
 #[derive(Deserialize, JsonSchema, Serialize, Clone, Copy)]
@@ -953,8 +1056,8 @@ pub struct ScrollArgs {
     y: Option<i32>,
     /// Default 1.
     tolerance_px: Option<i32>,
-    /// From esp_control begin.
-    control_id: String,
+    #[serde(flatten)]
+    who: Who,
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
@@ -987,12 +1090,28 @@ pub struct KeysArgs {
     /// Allow the foreground window to change between steps (e.g. alt+tab in a sequence).
     /// Default false: a change stops the sequence with focus_changed.
     allow_focus_change: Option<bool>,
-    /// From esp_control begin.
-    control_id: String,
+    #[serde(flatten)]
+    who: Who,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CalibrateArgs {
     /// From esp_control begin (calibration moves the cursor).
     control_id: String,
+}
+
+/// Lease and idempotency fields of the input tools.
+#[derive(Deserialize, JsonSchema, Clone)]
+pub struct Who {
+    /// From esp_control begin.
+    control_id: String,
+    /// Optional idempotency key: repeating a call with the same request_id within 5 min
+    /// returns the first receipt (also an uncertain one) without running the action again.
+    request_id: Option<String>,
+}
+
+impl Who {
+    fn control(control_id: String) -> Who {
+        Who { control_id, request_id: None }
+    }
 }

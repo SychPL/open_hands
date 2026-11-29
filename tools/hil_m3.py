@@ -115,18 +115,19 @@ def lctrl(down):
 
 def main():
     t = Target()
-    m = Mcp()
+    box = [Mcp()]  # run() swaps in a new server process for the restart check
     try:
-        run(m, t)
+        run(box, t)
     finally:
-        m.tool("esp_release_all")
-        m.close()
+        box[0].tool("esp_release_all")
+        box[0].close()
         t.close()
     print(f"\n{passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
 
 
-def run(m, t):
+def run(box, t):
+    m = box[0]
     cx, cy = t.cx, t.cy
     st, _, _ = m.tool("esp_status")
     home = (st["cursor"]["x"], st["cursor"]["y"])
@@ -220,8 +221,37 @@ def run(m, t):
         check("only once", not err, r)
         t.events()
 
+    print("request_id")
+    r1, err, _ = m.tool("esp_click", x=cx, y=cy, request_id="hil-r1", control_id=cid)
+    r2, _, ms = m.tool("esp_click", x=cx, y=cy, request_id="hil-r1", control_id=cid)
+    e = t.events()
+    check("repeated request_id: same receipt, clicked once", not err and r1 == r2 and len(ev(e, "down", b=1)) == 1 and ms < 50, (r2, e))
+
     m.tool("esp_move", x=home[0], y=home[1], control_id=cid)
     m.tool("esp_control", operation="end", control_id=cid)
+
+    print("calibration file")
+    path = os.path.join(os.environ["LOCALAPPDATA"], "espmouse", "calibration.json")
+    saved = json.load(open(path)) if os.path.exists(path) else []
+    check("calibration.json has this device", any(":".join(f"{b:02x}" for b in c["mac"]) == st["device"]["mac"] for c in saved), saved)
+    m.close()
+    m2 = box[0] = Mcp()
+    c, _, _ = m2.tool("esp_control", operation="begin", task_id="hil m3 restart")
+    r, err, ms = m2.tool("esp_move", x=cx, y=cy, tolerance_px=0, control_id=c["control_id"])
+    check("new process: first move uses the saved calibration (no 0.5 s measurement), 0 px", not err and ms < 300, (r, ms))
+    m2.tool("esp_control", operation="end", control_id=c["control_id"])
+    m2.close()
+    for cal in saved:
+        cal["x"]["b"] += 40  # the saved mapping is now 40 px off
+    json.dump(saved, open(path, "w"))
+    m3 = box[0] = Mcp()
+    c, _, _ = m3.tool("esp_control", operation="begin", task_id="hil m3 stale calibration")
+    r, err, ms = m3.tool("esp_move", x=cx, y=cy, tolerance_px=0, control_id=c["control_id"])
+    check("stale saved calibration: the first move measures again and still hits 0 px", not err and ms > 300, (r, ms))
+    fixed = json.load(open(path))
+    check("calibration.json rewritten with the new measurement", abs(fixed[0]["x"]["b"] - saved[0]["x"]["b"]) > 30, fixed)
+    m3.tool("esp_move", x=home[0], y=home[1], control_id=c["control_id"])
+    m3.tool("esp_control", operation="end", control_id=c["control_id"])
 
 
 if __name__ == "__main__":

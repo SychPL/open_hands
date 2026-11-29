@@ -7,7 +7,7 @@ pub const HID_MAX: u16 = 32767;
 /// 10/50/90 % of the HID range: the 3x3 calibration grid.
 pub const GRID: [u16; 3] = [3277, 16384, 29491];
 
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Axis {
     pub a: f64,
     pub b: f64,
