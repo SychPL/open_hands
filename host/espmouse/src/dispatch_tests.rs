@@ -151,13 +151,23 @@ fn screenshot_coordinates_for_another_display_layout_do_not_run() {
     let (esp, port) = esp();
     let c = begin(&esp, 1);
     port.clear();
-    let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c, "display_check": "0123456789abcdef"})).unwrap_err();
+    let r = call(&esp, 1, "esp_move", json!({"x": 5, "y": 5, "control_id": c, "display_check": "0123456789abcdef"})).unwrap_err();
     assert_eq!(r["error"], "stale_screenshot");
-    assert!(port.sent().is_empty());
-    let now = crate::shot::display_generation();
-    assert!(call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c, "display_check": now})).is_ok());
+    assert!(port.sent().is_empty(), "nothing moved");
     let r = call(&esp, 1, "esp_move", json!({"x": 1, "y": 1, "coords": "screenshot", "control_id": c})).unwrap_err();
     assert_eq!(r["error"], "bad_args", "the leader never takes untranslated screenshot coordinates");
+}
+
+#[test]
+fn force_release_ends_any_lease_and_releases() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    call(&esp, 1, "esp_button", json!({"button": "left", "state": "down", "control_id": c})).unwrap();
+    let r = call(&esp, 2, "cli_release_force", json!({})).unwrap();
+    assert_eq!(r["lease_ended"]["task_id"], "task 1");
+    assert_eq!(port.0.lock().unwrap().fw.buttons, 0);
+    assert_eq!(call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap_err()["error"], "control_lost");
+    begin(&esp, 2);
 }
 
 #[test]

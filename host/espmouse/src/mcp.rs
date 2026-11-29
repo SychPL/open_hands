@@ -123,7 +123,7 @@ enum Backend {
 pub struct Front {
     port: Option<String>,
     backend: tokio::sync::Mutex<Option<Backend>>,
-    shots: Shots,
+    shots: Arc<Shots>,
 }
 
 /// SPEC 7.3: take the lock and lead, or connect to the leader; retried for a few seconds
@@ -226,9 +226,13 @@ impl ServerHandler for Front {
         }
         if name == "esp_screenshot" {
             // needs neither the device nor the leader
-            let r = serde_json::from_value(args)
-                .map_err(|e| fail("bad_args", e.to_string(), false))
-                .and_then(|a: ScreenshotArgs| self.shots.take(a));
+            let shots = self.shots.clone();
+            // GDI capture and encoding block for tens of ms: not on a runtime worker
+            let r = tokio::task::spawn_blocking(move || {
+                serde_json::from_value(args).map_err(|e| fail("bad_args", e.to_string(), false)).and_then(|a: ScreenshotArgs| shots.take(a))
+            })
+            .await
+            .unwrap_or_else(|e| Err(fail("device_error", e.to_string(), false)));
             return Ok(match r {
                 Ok((v, b64, mime)) => {
                     let mut r = CallToolResult::structured(v);
@@ -346,7 +350,7 @@ pub fn run(port: Option<String>) -> Result<bool, DevError> {
     let io = |e: std::io::Error| DevError::Io(e.to_string());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(io)?;
     rt.block_on(async {
-        let front = Front { port, backend: tokio::sync::Mutex::new(None), shots: Shots::default() };
+        let front = Front { port, backend: tokio::sync::Mutex::new(None), shots: Arc::default() };
         let svc = front.serve(rmcp::transport::stdio()).await.map_err(|e| DevError::Io(e.to_string()))?;
         svc.waiting().await.map_err(|e| DevError::Io(e.to_string()))?;
         Ok(true)

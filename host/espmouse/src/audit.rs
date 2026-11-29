@@ -41,7 +41,8 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
         let with = |n: u32| path.with_extension(format!("jsonl.{n}"));
         let _ = std::fs::remove_file(with(2));
         let _ = std::fs::rename(with(1), with(2));
-        std::fs::rename(path, with(1))?;
+        // a reader holding the file blocks the rename: keep writing past 10 MB, lose nothing
+        let _ = std::fs::rename(path, with(1));
     }
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
 }

@@ -531,7 +531,7 @@ impl Esp {
                 let _ = d.call(&Command::ReleaseAll); // released before anything else may run
                 Err(n) // once, and the action does not run
             }
-            None => display_unchanged(ctl).and_then(|_| self.guards(&d)).and_then(|st| f(&d, &st)),
+            None => self.guards(&d).and_then(|st| f(&d, &st)),
         };
         let mut run = self.running.lock().unwrap();
         *run = None;
@@ -678,6 +678,10 @@ impl Esp {
 
     /// `move_to` that also returns the calibration and the HID position that hit the target.
     fn move_hid(&self, d: &Device, action: &str, x: i32, y: i32, tol: i32) -> Result<(Value, Calib, Hid), Fail> {
+        // screenshot coordinates: still the monitor layout they were translated for
+        if let Some(c) = self.running.lock().unwrap().clone() {
+            display_unchanged(&c)?;
+        }
         let before = win::cursor();
         let mut c = self.calib(d, false)?;
         let mut shot = self.goto(d, &c, x, y)?;
@@ -1099,9 +1103,13 @@ impl Esp {
 
     /// CLI `release --force` (SPEC 7.3): esp_release_all, and the lease ends whoever holds
     /// it (the owner's next call gets control_lost).
-    fn force_release(&self, conn: Conn) -> Result<Value, Fail> {
-        self.release_all(conn)?;
+    fn force_release(&self, _conn: Conn) -> Result<Value, Fail> {
+        self.interrupt(None, "released_by_other");
+        let d = self.device()?;
+        let _ = self.call(&d, &Command::Abort);
+        // release and end the lease in one act section: the owner cannot press in between
         let _one = self.act.lock().unwrap();
+        self.call(&d, &Command::ReleaseAll)?;
         let mut st = self.st.lock().unwrap();
         let ended = st.lease.take().map(|l| l.json());
         st.held = 0;
@@ -1129,7 +1137,7 @@ impl Esp {
 }
 
 /// Screenshot coordinates (translated by the MCP front) need the monitor layout of the
-/// screenshot: checked here, after the call waited for its turn (SPEC 7.5).
+/// screenshot: checked right before the move, after the call waited for its turn (SPEC 7.5).
 fn display_unchanged(ctl: &Ctl) -> Result<(), Fail> {
     match ctl.display.lock().unwrap().as_deref() {
         Some(g) if g != crate::shot::display_generation() => Err(fail("stale_screenshot", "the display layout changed since the screenshot", false)

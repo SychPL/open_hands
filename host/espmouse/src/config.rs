@@ -61,8 +61,16 @@ pub fn path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("espmouse").join("config.toml")
 }
 
-/// Parse a file's text and the overrides `env(KEY)`; Err names what is wrong.
-fn parse(file: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+/// ESPMOUSE_* variables that are not configuration keys.
+const OTHER_VARS: [&str; 3] = ["ESPMOUSE_GUARD_LOG", "ESPMOUSE_FUZZ_SECS", "ESPMOUSE_FUZZ_SEED"];
+
+/// Parse a file's text and the overrides `env(KEY)`; `vars` are the names of all ESPMOUSE_*
+/// variables set, so that a misspelt one is an error too. Err names what is wrong.
+fn parse(file: Option<&str>, env: impl Fn(&str) -> Option<String>, vars: &[String]) -> Result<Config, String> {
+    let known = |v: &String| OTHER_VARS.contains(&v.as_str()) || KEYS.iter().any(|k| *v == format!("ESPMOUSE_{}", k.to_ascii_uppercase()));
+    if let Some(v) = vars.iter().find(|v| !known(v)) {
+        return Err(format!("unknown variable {v}"));
+    }
     let mut t: toml::Table = match file {
         Some(s) => s.parse().map_err(|e| format!("{}: {e}", path().display()))?,
         None => toml::Table::new(),
@@ -98,7 +106,11 @@ static CONFIG: OnceLock<(Config, Option<String>)> = OnceLock::new();
 fn loaded() -> &'static (Config, Option<String>) {
     CONFIG.get_or_init(|| {
         let file = std::fs::read_to_string(path()).ok();
-        match parse(file.as_deref(), |k| std::env::var(k).ok()) {
+        let vars: Vec<String> = std::env::vars_os()
+            .filter_map(|(k, _)| k.into_string().ok())
+            .filter(|k| k.to_ascii_uppercase().starts_with("ESPMOUSE_"))
+            .collect();
+        match parse(file.as_deref(), |k| std::env::var(k).ok(), &vars) {
             Ok(c) => (c, None),
             Err(e) => (Config::default(), Some(e)),
         }
@@ -121,6 +133,18 @@ mod tests {
 
     fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+    }
+
+    fn parse(file: Option<&str>, e: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+        super::parse(file, e, &[])
+    }
+
+    #[test]
+    fn a_misspelt_variable_is_an_error() {
+        let vars = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let e = super::parse(None, env(&[]), &vars(&["ESPMOUSE_ALLOW_SECURE_DESTKOP"])).unwrap_err();
+        assert!(e.contains("ESPMOUSE_ALLOW_SECURE_DESTKOP"), "{e}");
+        assert!(super::parse(None, env(&[]), &vars(&["ESPMOUSE_GUARD_LOG", "ESPMOUSE_PORT"])).is_ok());
     }
 
     #[test]
