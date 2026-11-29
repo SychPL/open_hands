@@ -3,8 +3,19 @@ name = "espmouse"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "espmouse host: device link, CLI and (later) MCP server"
+description = "espmouse host: device link, CLI and MCP server"
 
 [dependencies]
 espmouse-proto = { path = "../proto" }
 serialport = { version = "4", default-features = false }
+rmcp = { version = "=3.12.0", default-features = false, features = ["macros", "server", "transport-io"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }

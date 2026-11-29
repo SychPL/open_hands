@@ -1,7 +1,9 @@
-//! espmouse host CLI (first slice): `ports`, `status`, `selftest`.
-//! The MCP server (`espmouse mcp`) comes in M3.
+//! espmouse host CLI: `mcp`, `ports`, `status`, `selftest`.
 
 mod device;
+mod mcp;
+mod screen;
+mod win;
 
 use device::{find_port, Device, Error};
 use espmouse_proto::cmd::{AbortReason, Command, Event, Reply, Status, StatusInfo};
@@ -14,12 +16,13 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone());
     let result = match args.first().map(String::as_str) {
+        Some("mcp") => mcp::run(port),
         Some("ports") => ports(),
         Some("status") => open(port).and_then(|mut d| status(&mut d)),
         Some("selftest") if args.iter().any(|a| a == "--boot") => open(port).and_then(|mut d| boot_test(&mut d)),
         Some("selftest") => open(port).and_then(|mut d| selftest(&mut d, args.iter().any(|a| a == "--long"))),
         _ => {
-            eprintln!("usage: espmouse <ports | status | selftest [--long | --boot]> [--port COMx]");
+            eprintln!("usage: espmouse <mcp | ports | status | selftest [--long | --boot]> [--port COMx]");
             return ExitCode::from(2);
         }
     };

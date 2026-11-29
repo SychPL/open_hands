@@ -405,7 +405,7 @@ impl Reply {
 }
 
 /// HELLO reply data (24 bytes).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HelloInfo {
     pub proto: u8,
     pub fw: [u8; 3],

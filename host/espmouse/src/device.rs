@@ -199,6 +199,11 @@ impl Device {
         None
     }
 
+    /// Events queued since the last call.
+    pub fn events(&self) -> Vec<Event> {
+        self.events_rx.lock().unwrap().try_iter().collect()
+    }
+
     pub fn set_dtr(&self, on: bool) -> Result<(), Error> {
         self.port.lock().unwrap().write_data_terminal_ready(on).map_err(|e| Error::Io(e.to_string()))
     }
