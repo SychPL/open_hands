@@ -231,7 +231,7 @@ async fn call(b: &Backend, name: &str, args: Value, ct: Option<&CancellationToke
 fn undo_for(name: &str, args: &Value, result: &Value) -> Option<(&'static str, Value)> {
     match (name, args["operation"].as_str(), args["state"].as_str()) {
         ("esp_control", Some("begin"), _) => Some(("esp_control", json!({"operation": "end", "control_id": result["control_id"]}))),
-        ("esp_button", _, Some("down")) => {
+        ("esp_button", _, Some("down")) if result["changed"] == true => {
             Some(("esp_button", json!({"button": args["button"], "state": "up", "control_id": args["control_id"]})))
         }
         _ => None,

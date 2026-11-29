@@ -75,6 +75,7 @@ fn aborted(why: &str) -> Fail {
         "secure_desktop" => ("secure_desktop", "A lock screen or UAC prompt is up. Ask the user."),
         "elevated_foreground" => ("elevated_foreground", "An administrator window is in the foreground. Ask the user."),
         "focus_changed" => ("focus_changed", "The foreground window changed. Check the screen."),
+        "layout_changed" => ("layout_changed", "The keyboard layout changed during the sequence. Check the screen."),
         _ => ("aborted", "Check the screen before the next step."),
     };
     fail(code, format!("the action was aborted: {why}"), false).with("outcome", "aborted").with("abort_reason", why).hint(hint)
@@ -900,6 +901,7 @@ impl Esp {
             "outcome": "completed",
             "action": "button",
             "buttons_held": names(mask, &BUTTON_NAMES),
+            "changed": mask != st.buttons, // mcp.rs undoes only a press this call made
             "cursor_after": xy(win::cursor()),
             "hint": "A held button is released after 30 s (max hold), on esp_release_all and when the user takes over.",
         }))
@@ -929,11 +931,14 @@ impl Esp {
                 }
                 // a window reached with allow_focus_change may have another layout
                 (mods, key) = keymap::parse(step, keymap::foreground_layout()).map_err(|e| {
-                    fail("layout_changed", e, false).with("steps_done", i).with("steps_total", taps.len())
+                    aborted("layout_changed").with("detail", e).with("steps_done", i).with("steps_total", taps.len())
                 })?;
             }
             self.call(d, &Command::Tap { mods, key, hold_ms }).map_err(|Fail(mut e)| {
                 e["steps_done"] = json!(i);
+                if i > 0 && e.get("outcome").is_none() {
+                    e["outcome"] = json!("failed"); // earlier steps ran: a receipt for request_id
+                }
                 Fail(e)
             })?;
         }
