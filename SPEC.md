@@ -315,18 +315,20 @@ espmouse/
 │  ├─ Cargo.toml        workspace
 │  ├─ proto/            crate: COBS, CRC, ramki, typy komend (bez I/O)
 │  └─ espmouse/         bin
-│     ├─ src/main.rs        clap: mcp, status, calibrate, release, selftest, ports
+│     ├─ src/main.rs        CLI: mcp, status, calibrate, release, selftest, ports
 │     ├─ src/device.rs      serial (wątek), HELLO, PING, retransmisja, reconnect, seq→oneshot
 │     ├─ src/leader.rs      named pipe, elekcja lidera, weryfikacja SID
 │     ├─ src/dispatch.rs    lease, request_id, receipts, strażnicy
 │     ├─ src/mcp.rs         rmcp: definicje narzędzi
-│     ├─ src/screen.rs      geometria, kalibracja, zrzuty (xcap), mapowanie współrzędnych
+│     ├─ src/screen.rs      geometria, kalibracja
+│     ├─ src/shot.rs        zrzuty (GDI) i przestrzeń zrzutu, we froncie MCP
+│     ├─ src/config.rs      config.toml + ESPMOUSE_*
 │     ├─ src/win.rs         kursor, okno fg, pulpit, WinEvent hooki, Raw Input
 │     ├─ src/keymap.rs      VkKeyScanExW/ToUnicodeEx, scancode→HID usage, nazwy klawiszy
 │     └─ src/audit.rs       JSONL + rotacja
-│  └─ tests/            symulator firmware (sim.rs), elekcja lidera
+│     └─ src/sim.rs, dispatch_tests.rs   symulator firmware jako port, testy dispatchera
 ├─ testvectors/         frames.json, hid_descriptor.hex
-└─ lab/                 strona HTML do testów akceptacyjnych
+└─ tools/               testy HIL na oknie hil_target.py (hil_m3/m4, leader_e2e, mcp_e2e, hil_guards), release.ps1
 ```
 
 ### 7.2 Zależności
@@ -601,6 +603,7 @@ Instalacja w kliencie MCP (README):
 | R8 | F6 (Codex r0): pełne bajty deskryptora w specu | zmodyfikowane | Spec opisuje deskryptor pole po polu. Bajty powstają w S0 i są artefaktem testowym (`hid_descriptor.hex`), a nie tekstem specu. |
 | R9 | Codex M1 r3: symulator nie odwzorowuje faz down/up wewnątrz CLICK/TAP/TYPE w `STATUS` | odrzucone (udokumentowane) | Host czyta `STATUS` przed akcją, nie w jej trakcie; przerwanie zawsze kończy się neutralem, więc wynik dla hosta jest ten sam. Fazy wewnątrz akcji sprawdzają testy HIL firmware (§11.4). Ograniczenie opisane w nagłówku `device.rs`. |
 | R10 | Codex M3 r4 P1: anulowanie MCP przetworzone przez rmcp po 50 ms okna, ale przed wysłaniem odpowiedzi na `esp_button down` zostawia przycisk wciśnięty bez wiedzy klienta | odrzucone (udokumentowane) | Okno to mikrosekundy w pętli zdarzeń rmcp między zwrotem handlera a wysłaniem odpowiedzi; serwer nie widzi, czy rmcp odpowiedź wysłał, a zamknięcie okna wymaga zmian w rmcp. Skutek jest ograniczony: max hold zwalnia przycisk po 30 s (§5.5), ruch użytkownika natychmiast (Raw Input, §7.3), a następna akcja właściciela trafia na `button_held`. Anulowanie w trakcie akcji i do 50 ms po niej jest obsłużone. Komentarz `ponytail:` w `mcp.rs`. |
+| R11 | Codex M4 r5 P1: między ostatnią kontrolą układu monitorów (po pozycjonowaniu) a `CLICK`/`DRAG` jest jeszcze obieg `KEYS` z modyfikatorami (1-2 ms); zmiana rozdzielczości dokładnie wtedy kliknie współrzędnymi starego zrzutu | odrzucone (udokumentowane) | Ta sama klasa co R10: każda kolejna kontrola zostawia okno do następnego raportu HID, więc nie da się go zamknąć. Układ jest sprawdzany przed ruchem, względem użytej kalibracji i po pozycjonowaniu. Zmiana trybu ekranu trwa setki ms i przebudowuje zawartość ekranu, więc kliknięcie w tym oknie trafia w ekran w trakcie przełączania. Kursor i tak był już na celu ze starego układu. |
 
 ---
 
@@ -663,7 +666,7 @@ Instalacja w kliencie MCP (README):
   - Anulowanie MCP → `ABORT`; `request_id` (5 min); kalibracja w `%LOCALAPPDATA%\espmouse\calibration.json`, weryfikowana pierwszym ruchem (chybienie pierwszego raportu > 1 px → nowy pomiar, bo korekty ukryłyby nieaktualne mapowanie); timeout urządzenia → `RELEASE_ALL` + `uncertain`.
   - Na sprzęcie: `tools/hil_m3.py --long` 27/27 (kliki z liczeniem zdarzeń, drag, scroll V/H, `esp_button`, `esp_keys`, `user_input_active`, anulowanie także po wykonaniu, max hold, `request_id`, plik kalibracji), `tools/leader_e2e.py` 21/21 (cztery procesy, lease między procesami, release przez innego klienta, anulowanie przez pipe, klient zabity w trakcie sekwencji, zabicie lidera w trakcie akcji, ponowna elekcja), `espmouse selftest` 23/23, `tools/mcp_e2e.py` 0 px. Z człowiekiem (`tools/hil_guards.py`, `hil_uac_probe.py`): fizyczna mysz w akcji i w dragu → `user_interrupt`; przy trzymanym przycisku → natychmiastowe zwolnienie; monit UAC → `secure_desktop` w trakcie i przed akcją (pulpit niedostępny od 0,3 s do zamknięcia monitu); okno administratora → `elevated_foreground`. Wszystkie kliki testów idą w okno `tools/hil_target.py`, które test sprawdza przez `WindowFromPoint` przed pierwszym klikiem.
   - Review Codex (4 rundy, `.specs/review/codex-m3-r*.md`): r1 7 znalezisk (4×P1, 3×P2), r2 6 (1×P1, 5×P2), r3 3 (2×P1, 1×P2), r4 3 (1×P1, 2×P2). Poprawione wszystkie poza jednym P1 z r4 (rejestr R10): wyścigi abort/lease/release, kolejność blokad, anulowanie po wykonaniu (`begin`, `esp_button down` są cofane, gdy anulowanie przyjdzie do 50 ms po końcu wywołania), klient zamykający pipe w trakcie sekwencji, layout per krok `esp_keys`.
-  - Jeszcze otwarte: test z Claude Desktop jako drugim hostem, weryfikacja SID na dwóch kontach i na Windows 10, komendy CLI przez lidera, regulator rel poza zasięgiem abs, audit log, `config.toml` (opcje `allow_*`), przestrzeń zrzutu (M4).
+  - Jeszcze otwarte: test z Claude Desktop jako drugim hostem, weryfikacja SID na dwóch kontach i na Windows 10, regulator rel poza zasięgiem abs (ten zestaw ma jeden monitor 5120×1440 w całości w zasięgu abs, więc nie ma na czym go sprawdzić). Komendy CLI przez lidera, audit log i `config.toml` weszły w M4.
   - Odkrycia: rmcp nie odpowiada na anulowane żądanie (zgodnie z MCP); `ShellExecuteW("runas")` blokuje do odpowiedzi na monit UAC (pułapka w testach); przytrzymany przez HID klawisz ma autorepeat systemu. Raz, po długiej bezczynności, Windows zignorował 3 pierwsze raporty abs w sesji; kalibracja wykrywa to jako `calibration_failed`, później się nie powtórzyło.
 
 ### M4 - tekst, zrzuty, wydanie
@@ -672,6 +675,18 @@ Instalacja w kliencie MCP (README):
 - Test LED/Caps Lock (przeniesiony z S0): Caps Lock z fizycznej klawiatury trafia do espmouse; stan LED po enumeracji; `caps_state_unknown`, gdy raportu LED jeszcze nie było (§5.2).
 - `lab/index.html` + `selftest --lab`, CI, release.
 - Kryterium: pełna lista HIL z §11.4 zielona na Windows 10 i 11.
+- **Stan (2026-11-30, praca nocna bez użytkownika): kod M4 zrobiony, część sprzętowa czeka.** Port COM trzymał lider starszej wersji (serwer MCP sesji uruchomiony przed tymi zmianami), a jego zatrzymania nie dało się zrobić bez użytkownika. Nowy kod dispatchera (`esp_type`, `caps_state_unknown`, `allow_*`, `release --force`, audit, `display_check`) przeszedł więc symulator i testy jednostkowe, ale nie płytkę. Kod frontu przeszedł płytkę jako klient starego lidera.
+  - **Symulator jako port** (`host/espmouse/src/sim.rs`, §11.2): `Device::with_port` przyjmuje dowolny port, a testy dispatchera (`dispatch_tests.rs`) działają na symulatorze firmware w czasie rzeczywistym: lease per połączenie, `request_id`, release przez innego klienta, `held_input_released`, anulowanie jednego wywołania, rozłączenie właściciela, ramki `esp_type` (48), przerwanie w środku ramki ze `steps_done`, `display_check`. Pozycjonowania nie testuje (symulator nie rusza kursorem). Strażnicy czytają prawdziwy pulpit.
+  - **`esp_type`** (§7.6): mapowanie i weryfikacja `ToUnicodeEx` całego tekstu przed wpisaniem, kompensacja Caps Shiftem, AltGr jako LCtrl+RAlt, `\r\n` → jeden Enter, znak martwego klawisza + Spacja. Okno i layout ustalone przed mapowaniem, sprawdzane przed każdą ramką; zmiana okna fg w trakcie ramki przerywa przez hook (`Ctl.fg`). `caps_state_unknown` przy firmware ≥ 0.2.0 bez raportu LED. Testy jednostkowe na zainstalowanych układach PL programisty i US z Caps on/off (żadnego układu nie ładujemy, żeby nie dopisać go do paska języka).
+  - **`esp_screenshot`, przestrzeń zrzutu, `esp_input_status`** (§7.5, §8): GDI + HALFTONE `StretchBlt`, JPEG (`jpeg-encoder`) albo PNG (`png`), we froncie MCP. Na płytce (`tools/hil_m4.py`, 10/10 jako klient): piksele RGB, skala, ruch i klik we współrzędnych zrzutu, `unknown_screenshot`, piksel poza obrazem.
+  - **`config.toml`, audit, CLI:** jak w §9 i §7.3. CLI `status` i `release` sprawdzone na płytce przez działającego lidera; `selftest` odmawia, gdy lider trzyma urządzenie.
+  - **Firmware 0.2.0:** bit 7 `kbd_leds` (§5.2). Zbudowany, niewgrany (wgranie wymaga trybu download, czyli człowieka).
+  - **Wydanie:** `tools/release.ps1` → `dist\espmouse-<wersja>\` (exe, README, części firmware z manifestem ESP Web Tools i linią `esptool`) + zip. `README.md` w repo.
+  - Receipts mają `foreground_before` i `window_under_cursor` (§8).
+  - Review Codex: 5 rund, `.specs/review/codex-m4-r*.md`: r1 4 znaleziska (3×P1, 1×P2), r2 5 (2×P1, 3×P2), r3 3 (1×P1, 1×P2, 1×P3), r4 1×P1, r5 1×P1. Poprawione wszystkie poza P1 z r5 (rejestr R11): okno i layout `esp_type` ustalone przed mapowaniem i sprawdzane przed każdą ramką, własna skala pionowa zrzutu, układ monitorów sprawdzany w liderze przed ruchem, względem użytej kalibracji i po pozycjonowaniu, kalibracja odrzucana przy zmianie układu w trakcie pomiaru, `release --force` w jednej sekcji akcji, nieznane zmienne `ESPMOUSE_*` odrzucają konfigurację, rotacja audytu bez gubienia wpisów, zrzut w `spawn_blocking`, `steps_done` po spóźnionym `ABORT`.
+  - Pominięte świadomie: strona `lab/` i `selftest --lab` (testy akceptacyjne robią `tools/hil_*.py` na oknie `hil_target.py`: liczniki zdarzeń, pole tekstowe, okno kradnące fokus), CI (brak zdalnego repozytorium i runnera Windows; testy dispatchera i zrzutów potrzebują interaktywnego pulpitu), parametr `cursor` zrzutu.
+  - Do zrobienia z użytkownikiem: zamknąć hosty MCP ze starym espmouse, zainstalować nową binarkę i puścić `tools/hil_m4.py` (część `esp_type`), `hil_m3.py --long`, `leader_e2e.py`, `mcp_e2e.py`; wgrać firmware 0.2.0 i zrobić test LED/Caps Lock z fizyczną klawiaturą; Windows 10.
+  - Odkrycie: po wielu godzinach bezczynności pierwszy ruch raz chybił o 1 px mimo 2 korekt (tolerancja 0); kolejne 28 ruchów trafiło w 0 px. To samo zjawisko co „Windows zignorował pierwsze raporty abs” w M3.
 
 ### Ryzyka
 
