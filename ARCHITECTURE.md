@@ -76,6 +76,15 @@ and the README): a WS2812 on each GPIO of `OPEN_HANDS_LED_GPIOS`, by default the
 the supported boards (48, 38, 21).
 `firmware/main/usb_hid.cpp` has the descriptors and the TinyUSB callbacks.
 
+Updates over USB (§16 M12, `firmware/main/ota.cpp`): `oh update-firmware` sends the image through
+the leader over the same CDC port (`OTA_BEGIN`, `OTA_DATA` in 240 B chunks, `OTA_END`), into the
+other of two app partitions (`ota_0`, `ota_1`). Nothing changes until a person presses `BOOT`
+twice quickly (each press under 0.5 s, the second within 1 s); one press, a hold or 60 s cancel,
+and no action runs meanwhile. The board then restarts into the new image, which stays
+`PENDING_VERIFY`: it takes only the reports of the host's check (relative move 0,0, `BUTTONS 0`,
+empty `KEYS`), and `OTA_COMMIT` with the image's SHA-256 makes it valid. Any reset before that
+(the `RESET` button, a crash, power) makes the bootloader go back to the previous image.
+
 ## Frame protocol (`firmware/components/protocol/`, `host/proto/`)
 
 The same protocol is implemented twice: in C++ for the firmware (no ESP-IDF dependency, so it
@@ -90,7 +99,8 @@ the Rust side and checked by both, so the two cannot drift apart (§6, §11).
   slot from one that may still be retransmitted (§6.1, §6.2).
 - `HELLO` starts a session and releases everything; frames of an old session are refused.
 - Commands (§6.3): `MOVE_ABS`, `MOVE_REL`, `BUTTONS`, `CLICK`, `WHEEL`, `DRAG`, `KEYS`, `TAP`,
-  `TYPE` (up to 48 keys per frame), `CONSUMER`. Every limit is checked on both sides.
+  `TYPE` (up to 48 keys per frame), `CONSUMER`, and `OTA_BEGIN`..`OTA_ABORT` for updates.
+  Every limit is checked on both sides.
 - `host/proto/src/device.rs` is a firmware simulator; the host's dispatcher tests run against
   it in real time (`host/open-hands/src/sim.rs`, `dispatch_tests.rs`).
 

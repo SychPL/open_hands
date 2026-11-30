@@ -8,7 +8,7 @@ Stan na 2026-11-30: S0 i M1-M5 zrobione i przetestowane na płytce pod Windows 1
 - ✅ **L1 - nazwa open_hands** - binarka `oh`, firmware 0.3.1 z nazwami USB `open_hands`, repo `SychPL/open_hands`, gałąź `main`.
 - ✅ **M6 - wydanie, CI, konwencje** - wydanie `v0.3.1` z workflow z tagu, CI (Windows, Linux, ESP-IDF), audit bez treści, `oh --version`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`.
 - ✅ **Otwarcie projektu** - repo publiczne, MIT OR Apache-2.0 (D-2), flasher w przeglądarce na https://sychpl.github.io/open_hands/, `ARCHITECTURE.md` po angielsku, demo GIF, issues #1-#9 (trzy przypięte jako good first issue), Discussions.
-- ⏳ **Dioda statusu (issue #1)** - kod w firmware 0.3.2 (`firmware/main/led.cpp`), czeka na test na płytce i wydanie.
+- ✅ **M12 - aktualizacja firmware przez USB i dioda statusu (issue #1)** - firmware i host 0.4.0: `oh update-firmware`, potwierdzenie podwójnym wciśnięciem `BOOT`, wycofanie przez `RESET`, dioda WS2812; przetestowane na płytce (`tools/hil_ota.py`), kod po 5 rundach Codex (`.specs/review/codex-m12-code*.md`).
 - ⏳ **Ogłoszenie** - szkice w `launch/drafts.md` (poza gitem), wysyła użytkownik.
 - ⬜ M7, M10, L2, L3, M8, M9, M11, publiczne wydanie (własny PID, podpis `.exe`).
 

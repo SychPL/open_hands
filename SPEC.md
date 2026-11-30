@@ -824,6 +824,8 @@ Stara nazwa zostaje tylko w historii (`spike/`, `.specs/review/`, rejestr i chan
 - Paczka: `manifest.json` i `flash.txt` zawierają `ota_data_initial.bin` pod adresem z `flasher_args.json` (sprawdza `tools/release.ps1`).
 - Płytka: wgranie 0.4.0 w trybie pobierania; kolory diody; czasy operacji flash z logu (< 500 ms); `oh update-firmware` tym samym obrazem: anulowanie jednym wciśnięciem, przytrzymanie (uzbrajanie) nie zatwierdza, `BOOT` trzymany w chwili `OTA_END` → `BUSY`, przekroczenie 60 s, potwierdzenie (restart, wersja, `OTA_COMMIT` z właściwym SHA-256); dwa kolejne cykle OTA pod rząd (bramka wydania); wycofanie: obraz testowy, który odpowiada na `HELLO`, ale odrzuca `KEYS` (flaga builda), potwierdzony → host nie wysyła `OTA_COMMIT`, `RESET` → płytka wraca do poprzedniego, a `OTA_COMMIT` daje `OTA_FAILED 6`; regresja `hil_m3`, `hil_m4`, `hil_m5`, `oh selftest`.
 
+**Stan (2026-11-30): zrobione na Windows 11.** Firmware i host 0.4.0. `tools/ci.ps1` zielone (45 testów hosta, proto, wektory, C++). Na płytce `tools/hil_ota.py`: transfer 283 KB w 7 s, anulowanie jednym wciśnięciem (płytka się rozbraja), przytrzymanie nie instaluje, dwie instalacje z rzędu (dwa razy) zatwierdzone przez host, obraz testowy odrzucający `KEYS` nie zatwierdzony i wycofany przez `RESET` (potem `oh selftest` 23/23); regresja `hil_m3` 25/25, `hil_m4` 15/15, `hil_m5` 11/11. Kod po 5 rundach Codex (`.specs/review/codex-m12-code*.md`), odrzucone znaleziska R14-R16.
+
 ### Ryzyka
 
 | Ryzyko | Wpływ | Mitygacja |
