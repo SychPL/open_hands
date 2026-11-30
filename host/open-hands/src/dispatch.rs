@@ -119,6 +119,7 @@ fn fw(r: Reply) -> Result<Reply, Fail> {
                 4 => "the board rejected the image",
                 6 => "the running firmware is not a new image waiting for its commit",
                 7 => "the board runs another image than the one sent",
+                8 => "the new firmware takes no input until its update is committed: press RESET on the board (it returns to the previous firmware), then run `oh update-firmware` again",
                 _ => "unknown error",
             };
             Err(fail("ota_failed", format!("firmware update: {why}"), false).with("code", code))
@@ -1225,7 +1226,7 @@ impl Esp {
         let mine = self.st.lock().unwrap().update.as_ref().is_some_and(|u| u.conn == conn);
         if mine {
             if let Some(d) = self.dev.lock().unwrap().clone() {
-                let _ = d.call(&Command::OtaAbort);
+                self.ota_abort(&d);
             }
             self.st.lock().unwrap().update = None;
         }
@@ -1244,6 +1245,14 @@ impl Esp {
         let mut st = self.st.lock().unwrap();
         st.lease = None;
         st.held = 0;
+    }
+
+    /// Ends the board's transfer or wait. Unconfirmed: the port closes, and the DTR drop (or the
+    /// HELLO of the next connection) ends it on the board instead.
+    fn ota_abort(&self, d: &Device) {
+        if !d.call(&Command::OtaAbort).is_ok_and(|r| r.status == Status::Ok) {
+            *self.dev.lock().unwrap() = None;
+        }
     }
 
     /// CLI `update-firmware`, first half (SPEC 16 M12): the image goes to the board, which then
@@ -1306,7 +1315,7 @@ impl Esp {
         })();
         if r.is_err() {
             if let Some(d) = self.dev.lock().unwrap().clone() {
-                let _ = d.call(&Command::OtaAbort);
+                self.ota_abort(&d);
             }
             self.st.lock().unwrap().update = None;
         }
@@ -1334,7 +1343,7 @@ impl Esp {
         // the port goes away in the restart, sometimes before EVT_OTA 1 arrives: reconnect at once
         while ev.is_none() && Instant::now() < end && d.is_alive() {
             if let Some(why) = ctl.get() {
-                let _ = d.call(&Command::OtaAbort);
+                self.ota_abort(&d);
                 return Err(aborted(why));
             }
             ev = d.wait_event(Duration::from_millis(200), |e| matches!(e, Event::Ota { .. }));
@@ -1343,7 +1352,7 @@ impl Esp {
             Some(Event::Ota { result: 0 }) => {
                 // the event carries no transfer id: should it be a late one from an earlier
                 // update, this one must not keep waiting for a gesture once the host says no
-                let _ = d.call(&Command::OtaAbort);
+                self.ota_abort(&d);
                 return Ok(json!({"updated": false, "reason": "cancelled on the board, or no gesture within 60 s"}));
             }
             Some(Event::Ota { result: 2 }) => {

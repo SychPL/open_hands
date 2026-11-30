@@ -332,3 +332,18 @@ fn firmware_update_waits_for_its_own_outcome_not_an_earlier_one() {
     assert_eq!(h.join().unwrap().0.unwrap()["updated"], false);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn a_late_cancel_event_does_not_leave_the_board_waiting() {
+    let (esp, port) = esp();
+    let (path, _) = test_image("0.4.1", 600);
+    call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap();
+    // EVT_OTA 0 of an earlier update arrives after this one's OTA_END: the board still waits
+    port.firmware(|_| vec![Event::Ota { result: 0 }.to_frame(0)]);
+    let r = call(&esp, 7, "cli_update_wait", json!({})).unwrap();
+    assert_eq!(r["updated"], false);
+    // the host ended the board's wait too: input works again
+    let c = begin(&esp, 2);
+    call(&esp, 2, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap();
+    let _ = std::fs::remove_file(path);
+}

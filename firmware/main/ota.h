@@ -24,6 +24,8 @@ struct Result {
 
 void init();  // logs the running image and whether it waits for OTA_COMMIT
 State state();
+// the running image waits for OTA_COMMIT (PENDING_VERIFY): it takes only the host's check
+bool unverified();
 
 // rx_task. `digest` is the SHA-256 the image carries in its last 32 bytes.
 Result begin(uint32_t size, const uint8_t digest[32], uint32_t now);

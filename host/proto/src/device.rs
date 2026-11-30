@@ -410,6 +410,10 @@ impl Device {
                 return reply(out, Reply::new(f.kind, Status::Busy, vec![]));
             }
         }
+        // a new image takes only the host's check until OTA_COMMIT (SPEC 16 M12)
+        if self.pending_verify.is_some() && !no_effect(&cmd) {
+            return reply(out, Reply::new(f.kind, Status::OtaFailed, vec![8]));
+        }
         if !self.armed {
             return reply(out, Reply::new(f.kind, Status::Disarmed, vec![]));
         }
@@ -632,6 +636,15 @@ impl Host {
 impl Default for Host {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The reports the host's check sends to a new image before OTA_COMMIT: nothing on the desktop.
+fn no_effect(c: &Command) -> bool {
+    match c {
+        Command::MoveRel { dx: 0, dy: 0 } | Command::Buttons { mask: 0 } => true,
+        Command::Keys { mods: 0, keys } => keys.iter().all(|&k| k == 0),
+        _ => false,
     }
 }
 
@@ -988,6 +1001,17 @@ mod ota_tests {
         let wrong = frame(&d, 2, &Command::OtaCommit { digest: [9; 32] });
         assert_eq!(status(&d.receive(6, &wrong)), (Status::OtaFailed, false, vec![7]), "another image runs");
         assert!(d.pending_verify.is_some(), "not committed: a reset rolls it back");
+        // until the commit the new image takes only the host's check
+        let moving = Command::MoveRel { dx: 5, dy: 0 };
+        assert_eq!(status(&d.receive(6, &frame(&d, 10, &moving))), (Status::OtaFailed, false, vec![8]));
+        // actions reply when they end: the clock has to run
+        let run = |d: &mut Device, seq: u16, c: &Command, now: u32| {
+            let mut out = d.receive(now, &frame(d, seq, c));
+            out.extend(d.tick(now + 100));
+            status(&out).0
+        };
+        assert_eq!(run(&mut d, 11, &Command::MoveRel { dx: 0, dy: 0 }, 6), Status::Ok);
+        assert_eq!(run(&mut d, 12, &Command::Keys { mods: 0, keys: [0; 6] }, 200), Status::Ok);
         let mut rolled = Device::new(1, 10);
         rolled.pending_verify = d.pending_verify;
         rolled.reset(3);
@@ -998,6 +1022,7 @@ mod ota_tests {
         assert_eq!(status(&d.receive(6, &commit)), (Status::Ok, false, digest.to_vec()));
         assert_eq!(status(&d.receive(6, &commit)), (Status::Ok, true, digest.to_vec()), "lost OTA_COMMIT reply");
         assert_eq!(status(&d.receive(6, &frame(&d, 4, &Command::OtaCommit { digest }))), (Status::OtaFailed, false, vec![6]));
+        assert_eq!(run(&mut d, 13, &moving, 400), Status::Ok, "committed: input works");
     }
 
     #[test]

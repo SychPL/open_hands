@@ -465,6 +465,20 @@ void handle_hello(const Frame& f, const Command& c) {
     send_reply(code::kHello, Status::kOk, false, data, sizeof data, session, f.seq);
 }
 
+// The reports the host's check sends to a new image before OTA_COMMIT: nothing on the desktop.
+bool no_effect(const Command& c) {
+    switch (c.code) {
+        case code::kMoveRel: return c.u.move_rel.dx == 0 && c.u.move_rel.dy == 0;
+        case code::kButtons: return c.u.buttons.mask == 0;
+        case code::kKeys: {
+            uint8_t any = c.u.keys.mods;
+            for (uint8_t k : c.u.keys.keys) any |= k;
+            return any == 0;
+        }
+        default: return false;
+    }
+}
+
 void handle_action(const Frame& f, const Command& c) {
     const uint16_t crc_p = crc16(f.payload, f.len);
     Status st = Status::kOk;
@@ -491,6 +505,10 @@ void handle_action(const Frame& f, const Command& c) {
             st = Status::kBusy;
         } else if (ota::state() != ota::State::kIdle) {
             st = Status::kBusy;  // a firmware update is in progress (SPEC 16 M12)
+        } else if (ota::unverified() && !no_effect(c)) {
+            st = Status::kOtaFailed;  // a new image takes only the host's check until OTA_COMMIT
+            data[0] = 8;
+            len = 1;
         } else if (!S.armed) {
             st = Status::kDisarmed;
         } else if (!usb::ready()) {

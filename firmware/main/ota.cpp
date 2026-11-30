@@ -40,6 +40,7 @@ Result g_commit_result{};
 uint32_t g_await_at = 0, g_press_at = 0, g_first_release_at = 0, g_restart_at = 0;
 bool g_released_seen = false;
 uint8_t g_taps = 0;
+bool g_unverified = false;
 
 struct Lock {
     Lock() { xSemaphoreTake(g_mu, portMAX_DELAY); }
@@ -79,7 +80,13 @@ void init() {
     if (run && esp_ota_get_state_partition(run, &st) == ESP_OK) {
         ESP_LOGI(TAG, "running %s, image state %d%s", run->label, static_cast<int>(st),
                  st == ESP_OTA_IMG_PENDING_VERIFY ? " (waits for OTA_COMMIT, a reset rolls back)" : "");
+        g_unverified = st == ESP_OTA_IMG_PENDING_VERIFY;
     }
+}
+
+bool unverified() {
+    Lock l;
+    return g_unverified;
 }
 
 State state() {
@@ -221,6 +228,7 @@ Result commit(uint16_t session, uint16_t seq, const uint8_t digest[32]) {
             if (e != ESP_OK) {
                 r = failed(kErrNotPending);
             } else {
+                g_unverified = false;
                 r = ok();
                 memcpy(r.data, running, 32);
                 r.len = 32;
