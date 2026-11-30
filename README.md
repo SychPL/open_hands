@@ -1,99 +1,99 @@
 # open_hands
 
-Serwer MCP, który daje agentowi AI prawdziwą mysz i klawiaturę USB HID, zbudowaną z płytki ESP32-S3. Windows widzi zwykłe urządzenie wejściowe, a nie wstrzykiwane wejście. Host (Rust) pilnuje wyłączności zadań, sprawdza, gdzie naprawdę trafił kursor, i przerywa akcję, gdy przejmujesz sterowanie. Pełna specyfikacja: [SPEC.md](SPEC.md).
+An MCP server that gives an AI agent a real USB HID mouse and keyboard, built from an ESP32-S3 board. Windows sees an ordinary input device, not injected input. The host (Rust) keeps tasks exclusive, checks where the cursor really landed, and stops an action when you take over. Full specification (in Polish): [SPEC.md](SPEC.md). Plans: [ROADMAP.md](ROADMAP.md).
 
-v1: Windows 10/11 x64, płytka podłączona do tego samego PC, na którym działa agent.
+v1: Windows 10/11 x64, with the board plugged into the same PC the agent runs on.
 
-## Sprzęt
+## Hardware
 
-ESP32-S3-DevKitC-1 (albo inna płytka S3 z natywnym USB, np. ESP32-S3-Zero). Do komputera podłączasz port **USB** (natywny), nie `UART`.
+ESP32-S3-DevKitC-1 (or another S3 board with native USB, e.g. ESP32-S3-Zero). Connect the native **USB** port to the computer, not `UART`.
 
-- **Stop awaryjny:** krótkie wciśnięcie `BOOT` przerywa akcję, puszcza wszystko i rozbraja urządzenie. Uzbrojenie: przytrzymaj `BOOT` 2 s. Agent nie może tego zrobić za ciebie.
-- Sprzętowe odcięcie to wyjęcie kabla USB.
-- LED: zielony = gotowe, żółty = brak sesji hosta, czerwony = rozbrojone, niebieski błysk = akcja.
+- **Emergency stop:** a short press of `BOOT` stops the action, releases everything and disarms the device. To arm it again, hold `BOOT` for 2 s. The agent cannot do this for you.
+- The hardware cut-off is pulling the USB cable.
+- LED: green = ready, yellow = no host session, red = disarmed, blue flash = action.
 
-## Instalacja
+## Installation
 
-1. **Firmware.** Z paczki wydania (`dist\open_hands-<wersja>\firmware`): przez przeglądarkę (ESP Web Tools z `manifest.json`) albo `esptool` z linii w `flash.txt`. Gdy na płytce działa już open_hands, wejdź w tryb download: przytrzymaj `BOOT`, naciśnij `RESET`, puść `BOOT` i użyj portu, który się pojawi (303A:1001). Ze źródeł: `firmware\build.ps1 [-Port COMx -Flash]`.
-2. **Host i klienci MCP.** `oh install` kopiuje program do `%LOCALAPPDATA%\open_hands\bin\` i rejestruje go jako serwer `open_hands` w znalezionych klientach: Claude Code (zakres user, przez `claude mcp`), Claude Desktop, Cursor i Codex CLI. `--dry-run` pokazuje, co by się zmieniło; potem zrestartuj klientów. `oh uninstall` usuwa tylko wpisy, które wskazują na ten plik. `oh ports` pokazuje port płytki, a `oh status` stan urządzenia.
-3. **Ręcznie**, gdy wolisz bez instalatora. Claude Code: `claude mcp add -s user open_hands -- "%LOCALAPPDATA%\open_hands\bin\oh.exe" mcp`. Claude Desktop (`claude_desktop_config.json`):
+1. **Firmware.** From the release bundle (`dist\open_hands-<version>\firmware`): in the browser (ESP Web Tools with `manifest.json`) or with `esptool` using the line in `flash.txt`. When open_hands already runs on the board, enter download mode: hold `BOOT`, press `RESET`, release `BOOT`, and use the port that appears (303A:1001). From source: `firmware\build.ps1 [-Port COMx -Flash]`.
+2. **Host and MCP clients.** `oh install` copies the program to `%LOCALAPPDATA%\open_hands\bin\` and registers it as the `open_hands` server in the clients it finds: Claude Code (user scope, through `claude mcp`), Claude Desktop, Cursor and Codex CLI. `--dry-run` shows what would change; restart the clients afterwards. `oh uninstall` removes only the entries that point at that file. `oh ports` shows the board's port and `oh status` the device state.
+3. **By hand**, if you prefer not to use the installer. Claude Code: `claude mcp add -s user open_hands -- "%LOCALAPPDATA%\open_hands\bin\oh.exe" mcp`. Claude Desktop (`claude_desktop_config.json`):
 
    ```json
-   { "mcpServers": { "open_hands": { "command": "C:\\Users\\<ty>\\AppData\\Local\\open_hands\\bin\\oh.exe", "args": ["mcp"] } } }
+   { "mcpServers": { "open_hands": { "command": "C:\\Users\\<you>\\AppData\\Local\\open_hands\\bin\\oh.exe", "args": ["mcp"] } } }
    ```
 
-   Kilka hostów MCP naraz działa: pierwszy proces zostaje liderem i trzyma port COM, pozostałe łączą się z nim przez named pipe. Po zamknięciu lidera kolejny proces przejmuje urządzenie.
+   Several MCP hosts at once work: the first process becomes the leader and holds the COM port, the others connect to it over a named pipe. When the leader exits, another process takes over the device.
 
-## Narzędzia
+## Tools
 
-| Narzędzie | Co robi |
+| Tool | What it does |
 |---|---|
-| `esp_status` | urządzenie, kalibracja, lease, monitory, kursor, konfiguracja |
-| `esp_control` | `begin` / `end` / `status` lease; każde narzędzie wejścia wymaga `control_id` |
-| `esp_move`, `esp_click`, `esp_drag`, `esp_scroll` | ruch z weryfikacją kursora; klik i drag nie wykonują się, gdy kursor chybi |
-| `esp_button` | przytrzymanie / puszczenie przycisku (puszczany po 30 s) |
-| `esp_keys` | skrót albo sekwencja skrótów (`ctrl+s`, `["ctrl+a", "delete"]`) |
-| `esp_type` | tekst przez układ klawiatury okna na pierwszym planie, sprawdzony przed wpisaniem |
-| `esp_paste` | tekst przez schowek: dowolny Unicode (emoji, CJK), długi tekst w ułamku sekundy; tylko z `paste_enabled = true` |
-| `esp_media` | wycisz, głośniej, ciszej, play/pause, następny, poprzedni, stop (firmware 0.3.0) |
-| `esp_screenshot` | zrzut monitora albo regionu; jego `screenshot_id` pozwala klikać w piksele obrazu (`coords: "screenshot"`) |
-| `esp_input_status` | kursor, okno na pierwszym planie, wciśnięte klawisze, Caps Lock, układ |
-| `esp_calibrate` | wymuszenie pomiaru mapowania mysz → ekran |
-| `esp_release_all` | natychmiastowe puszczenie wszystkiego; zawsze dozwolone |
+| `esp_status` | device, calibration, lease, monitors, cursor, configuration |
+| `esp_control` | `begin` / `end` / `status` of the lease; every input tool needs a `control_id` |
+| `esp_move`, `esp_click`, `esp_drag`, `esp_scroll` | movement with cursor verification; a click or drag does not happen when the cursor misses |
+| `esp_button` | hold / release a button (released after 30 s) |
+| `esp_keys` | a shortcut or a sequence of shortcuts (`ctrl+s`, `["ctrl+a", "delete"]`) |
+| `esp_type` | text through the keyboard layout of the foreground window, checked before typing |
+| `esp_paste` | text through the clipboard: any Unicode (emoji, CJK), long text in a fraction of a second; only with `paste_enabled = true` |
+| `esp_media` | mute, volume up, volume down, play/pause, next, previous, stop (firmware 0.3.0) |
+| `esp_screenshot` | a screenshot of a monitor or a region; its `screenshot_id` lets you click image pixels (`coords: "screenshot"`) |
+| `esp_input_status` | cursor, foreground window, keys held, Caps Lock, layout |
+| `esp_calibrate` | force a measurement of the mouse-to-screen mapping |
+| `esp_release_all` | release everything at once; always allowed |
 
-Host odmawia akcji na ekranie blokady i w monicie UAC (`secure_desktop`), nad oknem administratora (`elevated_foreground`) i gdy trzymasz klawisz (`user_input_active`). Ruch twojej myszy albo klawiatury w trakcie akcji przerywa ją (`user_interrupt`).
+The host refuses actions on the lock screen and in a UAC prompt (`secure_desktop`), over an administrator window (`elevated_foreground`) and while you hold a key (`user_input_active`). Moving your mouse or keyboard during an action stops it (`user_interrupt`).
 
-## Konfiguracja
+## Configuration
 
-`%APPDATA%\open_hands\config.toml` (wszystkie klucze opcjonalne, tu wartości domyślne):
+`%APPDATA%\open_hands\config.toml` (all keys optional, defaults shown):
 
 ```toml
-port = "auto"                     # albo "COM7"
+port = "auto"                     # or "COM7"
 watchdog_ms = 1500
 lease_idle_s = 300
-allow_secure_desktop = false      # NIE włączaj bez powodu, patrz niżej
+allow_secure_desktop = false      # do NOT turn on without a reason, see below
 allow_elevated_foreground = false
-redact_text = true                # audyt zapisuje tylko długość i SHA-256 tekstu
-type_per_key_ms = 12              # 30+ dla RDP, maszyn wirtualnych i aplikacji Electron
+redact_text = true                # the audit log keeps only the length and SHA-256 of text
+type_per_key_ms = 12              # 30+ for RDP, virtual machines and Electron apps
 tolerance_px = 1
 screenshot_max_width = 1568
-paste_enabled = false             # esp_paste: nadpisuje twój schowek, patrz niżej
+paste_enabled = false             # esp_paste: overwrites your clipboard, see below
 ```
 
-`esp_paste` wkłada tekst do schowka i naciska Ctrl+V. Tekst zostaje w schowku (poprzednia zawartość nie wraca), ale nie trafia do historii schowka (Win+V) ani do synchronizacji w chmurze. Przed Ctrl+V host sprawdza, że w schowku nadal jest jego tekst; gdy inny program go podmienił, nic nie jest wklejane (`clipboard_changed`).
+`esp_paste` puts the text on the clipboard and presses Ctrl+V. The text stays on the clipboard (the previous content does not come back), but it does not go into clipboard history (Win+V) or cloud sync. Before Ctrl+V the host checks that the clipboard still holds its text; when another program has replaced it, nothing is pasted (`clipboard_changed`).
 
-Każdy klucz można nadpisać zmienną `OPEN_HANDS_<KLUCZ>` (np. `OPEN_HANDS_PORT=COM7`). Błędny plik jest ignorowany w całości (obowiązują wartości domyślne), a `esp_status` pokazuje `config_error`.
+Every key can be overridden with an `OPEN_HANDS_<KEY>` variable (e.g. `OPEN_HANDS_PORT=COM7`). A bad file is ignored as a whole (the defaults apply) and `esp_status` shows `config_error`.
 
-Dane w `%LOCALAPPDATA%\open_hands\`: `calibration.json`, `audit.jsonl` (+ `.1`, `.2`; po 10 MB), `leader.lock`, `leader.json`.
+Data in `%LOCALAPPDATA%\open_hands\`: `calibration.json`, `audit.jsonl` (+ `.1`, `.2`; after 10 MB), `leader.lock`, `leader.json`.
 
 ## CLI
 
 ```
-oh mcp                      serwer MCP (stdio)
-oh ports                    porty COM, oznaczona płytka
-oh status                   stan (przez lidera albo jako lider tymczasowy)
-oh release [--force]        puść wszystko; --force odbiera też cudzy lease
-oh calibrate                pomiar mapowania (rusza kursorem)
-oh selftest [--long|--boot] test firmware; tylko gdy żaden serwer MCP nie trzyma płytki
-oh install [--dry-run]      instalacja w %LOCALAPPDATA%\open_hands\bin i rejestracja w klientach MCP
-oh uninstall [--dry-run]    usunięcie wpisów open_hands z klientów (plik zostaje)
+oh mcp                      MCP server (stdio)
+oh ports                    COM ports, the board marked
+oh status                   state (through the leader or as a temporary leader)
+oh release [--force]        release everything; --force also ends another client's lease
+oh calibrate                measure the mapping (moves the cursor)
+oh selftest [--long|--boot] firmware test; only when no MCP server holds the board
+oh install [--dry-run]      install to %LOCALAPPDATA%\open_hands\bin and register in MCP clients
+oh uninstall [--dry-run]    remove the open_hands entries from the clients (the file stays)
 ```
 
-## Ryzyko, o którym musisz wiedzieć
+## Risks you need to know about
 
-- Wpięty open_hands daje każdemu programowi twojego konta wejście, które Windows traktuje jak fizyczne, także na bezpiecznym pulpicie. Program z dostępem do portu COM może więc kliknąć „Tak” w monicie UAC w trybie zgody. Strażnik `secure_desktop` chroni tylko przed agentem korzystającym z open_hands. Na koncie administratora ustaw UAC na „monituj o poświadczenia” albo wypinaj urządzenie, gdy go nie używasz.
-- Klawiatura HID wpięta do cudzego komputera to z definicji BadUSB.
-- Receipt potwierdza, gdzie był kursor i co wysłało urządzenie, nie efekt na ekranie. Agent powinien sprawdzać ekran (`esp_screenshot`).
+- A plugged-in open_hands gives every program of your account input that Windows treats as physical, also on the secure desktop. A program with access to the COM port can therefore click "Yes" in a UAC prompt in consent mode. The `secure_desktop` guard only protects against an agent that uses open_hands. On an administrator account, set UAC to "prompt for credentials" or unplug the device when you are not using it.
+- A HID keyboard plugged into someone else's computer is BadUSB by definition.
+- A receipt confirms where the cursor was and what the device sent, not the effect on screen. The agent should check the screen (`esp_screenshot`).
 
-## Ograniczenia v1
+## v1 limitations
 
-- `esp_type` wpisuje tylko znaki z bieżącego układu klawiatury. Bez IME (CJK) i bez znaków składanych przez martwe klawisze (np. `ê`). Znak samego martwego klawisza (`~` na polskim programisty) działa. Resztę wkleja `esp_paste`.
-- Pozycjonowanie tylko bezwzględne: punkt poza zasięgiem raportów abs daje `out_of_bounds`.
-- Caps Lock: z firmware starszym niż 0.2.0 host nie wie, czy Windows przysłał już stan diod. `esp_media` wymaga firmware 0.3.0.
+- `esp_type` types only characters of the current keyboard layout. No IME (CJK) and no characters composed with dead keys (e.g. `ê`). The character of a dead key alone (`~` on Polish programmer's) works. `esp_paste` pastes the rest.
+- Absolute positioning only: a point outside the range of absolute reports gives `out_of_bounds`.
+- Caps Lock: with firmware older than 0.2.0 the host does not know whether Windows has sent the LED state yet. `esp_media` needs firmware 0.3.0.
 
-## Rozwój
+## Development
 
-- `cd host && cargo test && cargo clippy --all-targets`. Testy dispatchera działają na symulatorze firmware, bez płytki.
-- Testy sprzętowe (klikają i piszą wyłącznie we własnym oknie `tools/hil_target.py`; nie ruszaj wtedy myszy): `python tools/hil_m3.py [--long]`, `python tools/hil_m4.py`, `python tools/hil_m5.py` (naciska „wycisz” parzystą liczbę razy; schowek zapisuje i przywraca), `python tools/leader_e2e.py`, `python tools/mcp_e2e.py`, `oh selftest`.
-- Wymagające człowieka: `python tools/hil_guards.py`, `python tools/hil_uac_probe.py`, `oh selftest --boot`.
-- Wydanie: `firmware\build.ps1`, potem `tools\release.ps1` → `dist\`.
+- `cd host && cargo test && cargo clippy --all-targets`. The dispatcher tests run on the firmware simulator, without the board, but read the real desktop: do not hold a mouse button while they run.
+- Hardware tests (they click and type only into their own window, `tools/hil_target.py`; do not touch the mouse meanwhile): `python tools/hil_m3.py [--long]`, `python tools/hil_m4.py`, `python tools/hil_m5.py` (presses "mute" an even number of times; saves and restores the clipboard), `python tools/leader_e2e.py`, `python tools/mcp_e2e.py`, `oh selftest`.
+- Needing a person: `python tools/hil_guards.py`, `python tools/hil_uac_probe.py`, `oh selftest --boot`.
+- Release: `firmware\build.ps1`, then `tools\release.ps1` → `dist\`.
