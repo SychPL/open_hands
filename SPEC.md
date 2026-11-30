@@ -27,6 +27,7 @@
 | D15 | BOOT to „stop awaryjny firmware”. Po resecie z powodu awarii (panic/WDT/brownout) urządzenie startuje rozbrojone, po power-on uzbrojone. | F5 |
 | D16 | v1 = tylko Windows. Consumer Control, paste, Linux/macOS, instalator klientów i UART przechodzą do v2. | F16 |
 | D17 | Receipt dostaje `outcome: uncertain`, `steps_done`, `device{boot_id, session, seq}`. Po utracie epoki host nigdy nie ponawia akcji automatycznie. | F10 |
+| D18 | M5 (po v1) przenosi z v2 trzy rzeczy: wklejanie przez schowek (`esp_paste`, opt-in, bez przywracania schowka), klawisze multimedialne (`esp_media`, raport Consumer Control, firmware 0.3.0) i instalator klientów (`espmouse install`). Tryb zdalny, Linux/macOS i reszta v2 bez zmian. | M5 |
 
 Odrzucone albo zmodyfikowane sugestie r0 opisuje rejestr w §15.
 
@@ -44,7 +45,7 @@ Serwer MCP, który daje agentowi AI **prawdziwe urządzenie wejściowe USB HID**
 - BLE HID. Wspierany jest tylko ESP32-S3.
 - Weryfikacja efektu w aplikacji. Receipt potwierdza dostarczenie raportów HID do hosta USB, a nie skutek. Do weryfikacji służy `esp_screenshot`.
 - Omijanie zabezpieczeń (anti-cheat, proctoring, CAPTCHA). Nie dodajemy też „humanizacji” ruchu.
-- Tryb zdalny (sterowanie z innego PC przez UART), paste przez schowek, klawisze multimedialne, Linux/macOS. Wszystko to przechodzi do v2 (§13).
+- Tryb zdalny (sterowanie z innego PC przez UART) i Linux/macOS. To przechodzi do v2 (§13). Wklejanie przez schowek i klawisze multimedialne doszły w M5 (§7.7, §7.8).
 - Gwarancja dokładnie jednego wykonania po restarcie firmware albo zmianie lidera. Taki przypadek kończy się `outcome: uncertain` (§6.5).
 
 ---
@@ -144,6 +145,7 @@ model → host MCP (stdio) → connector → shared daemon (Node, :47192, Stream
 | 1 | Mouse (absolutna) | X/Y **absolute** 16-bit, logical `0..32767`. **Bez przycisków** (wariant A). Gdy Windows nie zaakceptuje kolekcji bez przycisków, wariant B: 5 przycisków zawsze `0` + padding. |
 | 2 | Mouse (względna) | 5 przycisków (bit) + 3 bity padding, X/Y int16 relative `-32767..32767`, wheel int8, AC Pan int8 |
 | 3 | Keyboard | modifiers (8 bit), reserved, 6× usage (6KRO); output report LED (Num/Caps/Scroll/Compose/Kana) z ID 3 |
+| 4 | Consumer Control (od fw 0.3.0) | jedna 16-bitowa tablica usage, logical i usage `0..0x3FF`; `0` = nic wciśnięte |
 
 - **Dlaczego przyciski tylko w ID 2:** Windows wystawia każdą kolekcję Mouse jako osobne urządzenie i liczy zbocza przycisków osobno dla każdego z nich. Przyciski raportowane w obu kolekcjach dałyby podwójne `down`/`up` (np. fałszywy double-click). Raport abs zawsze niesie pozycję, więc zmiana przycisków przez ID 1 po ruchu względnym przeniosłaby kursor z powrotem na starą pozycję abs. Dlatego klik = `MOVE_ABS` (ID 1), potem przyciski raportem ID 2 z `dx=dy=0`.
 - Dokładne bajty deskryptora powstają w S0 i trafiają do `testvectors/hid_descriptor.hex`. Firmware ma test, że deskryptor jest z nimi identyczny.
@@ -163,7 +165,7 @@ model → host MCP (stdio) → connector → shared daemon (Node, :47192, Stream
 - **exec_task: jedyny właściciel stanu HID i jedyny nadawca raportów.**
   - Przed każdym raportem sprawdza `cancel_gen` i czeka na `tud_hid_ready()` maksymalnie 20 ms, sprawdzając w międzyczasie `cancel_gen`.
   - Odstępy czasowe to `xTaskNotifyWait` z timeoutem, nie `vTaskDelay`, więc anulowanie budzi wykonawcę natychmiast.
-  - Po anulowaniu wysyła **sekwencję neutralną**: raport 2 z `buttons=0, dx=dy=wheel=pan=0`, raport 3 pusty. Potem kończy akcję statusem `ABORTED` z powodem.
+  - Po anulowaniu wysyła **sekwencję neutralną**: raport 2 z `buttons=0, dx=dy=wheel=pan=0`, raport 3 pusty, raport 4 z usage `0` (fw 0.3.0+). Potem kończy akcję statusem `ABORTED` z powodem.
   - Wynik akcji trafia do slotu tylko wtedy, gdy `session` akcji jest nadal bieżąca. Wykonawca kończący akcję starej sesji po nowym `HELLO` nie nadpisuje pustego slotu nowej sesji.
   - `OK` akcji oznacza, że ostatni raport akcji dostał `tud_hid_report_complete_cb`, czyli host USB go odebrał. Nie oznacza to, że OS albo aplikacja go przetworzyły.
 - **safety_task** (tick 10 ms): watchdog, max hold, BOOT (debounce 30 ms), LED, stan USB. **Nigdy nie wysyła HID.** Zwiększa `cancel_gen` z powodem i budzi `exec_task`.
@@ -201,6 +203,7 @@ LED: zielony = armed + sesja aktywna, żółty = armed bez sesji, czerwony = dis
 | `KEYS(mods,keys[6])` | ID 3 | podlega max hold |
 | `TAP(mods,key,hold)` | ID 3 down/up | `hold_ms 1..2000` |
 | `TYPE(per_key_ms, n×(mods,key))` | każda para: down → `per_key/2` → up → `per_key/2`; powtórzony klawisz zawsze z „up” pomiędzy | `n 1..48`, `per_key_ms 2..200` |
+| `CONSUMER(usage,count,hold)` | `count`× (ID 4 usage → `hold` → ID 4 `0` → `hold`); kończy się zawsze puszczonym klawiszem | `usage 1..0x3FF`, `count 1..50`, `hold_ms 1..2000` |
 
 `TYPE` zwraca `done` (ile par wykonano), także przy `ABORTED`.
 
@@ -275,8 +278,9 @@ Slot czyści **wyłącznie** nowe `HELLO` (nowa sesja). Każde inne przerwanie (
 | 0x20 | KEYS | `mods u8, keys[6]` (7) | – |
 | 0x21 | TAP | `mods u8, key u8, hold_ms u16` (4) | – |
 | 0x22 | TYPE | `per_key_ms u16, n u8, n×(mods u8, key u8)` (3+2n) | `done u8` |
+| 0x23 | CONSUMER | `usage u16, count u8, hold_ms u16` (5) | – |
 
-`button`: 1 L, 2 R, 3 M, 4 back, 5 fwd. `caps` (bitmask): b0 abs mouse, b1 rel mouse, b2 keyboard, b4 h-wheel, b5 BOOT stop. Bity 3, 6, 7 są zarezerwowane dla v2 (consumer, UART, drugi transport).
+`button`: 1 L, 2 R, 3 M, 4 back, 5 fwd. `caps` (bitmask): b0 abs mouse, b1 rel mouse, b2 keyboard, b3 consumer control (fw 0.3.0+), b4 h-wheel, b5 BOOT stop. Bity 6, 7 są zarezerwowane dla v2 (UART, drugi transport). Starszy firmware odrzuca `CONSUMER` jako `UNKNOWN_CMD`; host sprawdza b3 przed wysłaniem.
 
 ### 6.4 Zdarzenia (firmware → host, `seq=0`, `session` = bieżąca)
 
@@ -333,7 +337,7 @@ espmouse/
 
 ### 7.2 Zależności
 
-`tokio` (rt-multi-thread, net, sync, time, io-std, io-util; named pipe z `tokio::net::windows::named_pipe`), `serialport` (blokujący, na osobnym wątku), `serde`/`serde_json`, **`rmcp`** (dokładna wersja, `=x.y.z`, tylko server + stdio), `schemars`, `clap`, `xcap`, `image`, `base64`, `windows` (Win32), `tracing`, `directories`, `uuid`. Poza v1: `arboard` (paste).
+`tokio` (rt-multi-thread, net, sync, time, io-std, io-util; named pipe z `tokio::net::windows::named_pipe`), `serialport` (blokujący, na osobnym wątku), `serde`/`serde_json`, **`rmcp`** (dokładna wersja, `=x.y.z`, tylko server + stdio), `schemars`, `clap`, `xcap`, `image`, `base64`, `windows` (Win32), `tracing`, `directories`, `uuid`. Schowek (`esp_paste`) przez Win32 API z `windows-sys`, bez `arboard`.
 
 ### 7.3 Proces, IPC, lease, strażnicy
 
@@ -407,6 +411,23 @@ espmouse/
 - IME (CJK) i znaki składane przez dead keys (np. `ê` jako `^` + `e`) są poza v1, co opisuje dokumentacja. Wyjątek: znak, który jest własnym znakiem martwego klawisza (np. `~` na polskim programisty), idzie jako ten klawisz + Spacja.
 - **`esp_keys(combo | sequence[], hold_ms)`:** notacja `"ctrl+shift+esc"`, `"win+r"`, `"alt+f4"`, sekwencje `["ctrl+a","delete"]`. Nazwy klawiszy specjalnych → HID usage (`keymap.rs`). Litery i cyfry w skrótach mapowane przez layout (`VkKeyScanExW`), więc `ctrl+z` trafia w klawisz z literą Z na każdym layoucie.
 
+### 7.7 Schowek (`esp_paste`, M5)
+
+- **`esp_paste(text ≤ 100 000 znaków, combo = "ctrl+v")`** wkleja tekst przez schowek Windows. Przez schowek przechodzi każdy znak Unicode (emoji, CJK, znaki z dead keys), a długi tekst trwa tyle co jeden skrót. **Opt-in:** wymaga `paste_enabled = true` (§9), domyślnie `paste_disabled`, bo schowek jest wspólny dla całej sesji użytkownika i wklejenie go nadpisuje.
+  1. Strażnicy jak przed każdą akcją wejścia (§7.3). Okno fg ustalone na starcie (jak w `esp_type`): zmiana przed wciśnięciem skrótu → `focus_changed`, nic nie wklejone.
+  2. Tekst: `\r\n` i samotne `\n` → `\r\n` (konwencja `CF_UNICODETEXT`). Znak NUL → `bad_args`.
+  3. Lider otwiera schowek własnym oknem message-only (`OpenClipboard`; zajęty przez inny program → ponawianie co 20 ms do 500 ms, potem `clipboard_busy`), `EmptyClipboard`, `SetClipboardData(CF_UNICODETEXT)` z gotowymi danymi (bez delayed rendering) oraz formaty, które wyłączają tekst z historii i synchronizacji schowka: `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0 i `CanUploadToCloudClipboard` = 0 (DWORD). Potem `CloseClipboard` i zniszczenie okna: lider nie jest właścicielem schowka dłużej niż trwa zapis, więc nie blokuje innych programów. Błąd wywołania API schowka → także `clipboard_busy` (komunikat nazywa wywołanie).
+  4. Tuż przed skrótem: okno fg i pulpit bez zmian, potem **kontrola treści**: numer `GetClipboardSequenceNumber()`, odczyt `CF_UNICODETEXT` (`OpenClipboard(NULL)`), porównanie z wklejanym tekstem, ponownie numer sekwencji. Treść inna albo numer zmieniony w trakcie (inny program, np. menedżer schowka, podmienił schowek po zapisie) → `clipboard_changed`, nic nie wklejone. Sam numer zapisany po `CloseClipboard` nie wystarcza, bo między zamknięciem a odczytem numeru inny program mógł już zapisać swoją treść. Zaraz po kontroli skrót `combo` w notacji `esp_keys` (litera przez layout okna fg) jedną komendą `TAP`. Okno między kontrolą a odczytem schowka przez cel (milisekundy) jest nieusuwalne, jak w R10.
+  5. Schowek **nie jest przywracany**: tekst zostaje w schowku (receipt `clipboard: "replaced"`, hint). Uzasadnienie w R12.
+  6. Audit: tekst jak w `esp_type` (długość + SHA-256 przy `redact_text`).
+- Receipt: `characters`, `combo`, `clipboard: "replaced"`, `effect_confirmed: false`. `request_id` jak w innych narzędziach akcji.
+
+### 7.8 Klawisze multimedialne (`esp_media`, M5)
+
+- **`esp_media(key, count = 1)`**: `key` ∈ `mute` (usage 0xE2), `volume_up` (0xE9), `volume_down` (0xEA), `play_pause` (0xCD), `next_track` (0xB5), `previous_track` (0xB6), `stop` (0xB7); `count` 1..50. Jedna komenda `CONSUMER(usage, count, hold_ms = 30)`.
+- Firmware bez bitu `caps` b3 (< 0.3.0) → `firmware_incompatible` z hintem o wgraniu 0.3.0, nic nie wysłane.
+- Strażnicy jak dla innych akcji wejścia (lease, pulpit, okno podwyższone, wejście użytkownika). Okno fg nie ma znaczenia, Windows obsługuje te klawisze globalnie.
+
 ---
 
 ## 8. Narzędzia MCP
@@ -428,6 +449,8 @@ Prefiks `esp_`. Schematy wejścia generowane z typów Rust (`schemars`), wszystk
 | `esp_input_status` | Kursor, okno fg (pid, exe, tytuł, rect), przyciski/klawisze (OS + firmware), Caps Lock, layout, typ pulpitu | – | nie |
 | `esp_calibrate` | Wymuś kalibrację, zwróć mapowanie, `reachable_rect` i residua | **`control_id`** | tak |
 | `esp_release_all` | Natychmiastowe zwolnienie wszystkiego | – | nie (zawsze) |
+| `esp_paste` | Wklej tekst przez schowek (§7.7, opt-in) | **`text`**, `combo` (ctrl+v), **`control_id`**, `request_id` | tak |
+| `esp_media` | Klawisz multimedialny (§7.8) | **`key`**, `count` (1..50, 1), **`control_id`**, `request_id` | tak |
 
 - `esp_click` z `x,y`: ruch → gdy `|residual| > tolerance_px`, **nie klika** i zwraca `position_mismatch` z `cursor_after`.
 - `esp_drag`:
@@ -439,7 +462,7 @@ Prefiks `esp_`. Schematy wejścia generowane z typów Rust (`schemars`), wszystk
 - Narzędzia z przyciskiem odrzucają przycisk przytrzymany przez `esp_button` (`button_held`, hint: najpierw `esp_button up`). Firmware ma tę samą regułę (§5.6).
 - `esp_click` i `esp_drag` przyjmują `modifiers` (`["ctrl"]`, `["shift"]`, …). Host wysyła `KEYS(mods)` → akcję → `KEYS(0)` w ramach jednego wywołania. Klawiatura nigdy nie zostaje przytrzymana między wywołaniami narzędzi.
 - **Anulowanie MCP:** `notifications/cancelled` dla trwającego `tools/call` → `ABORT`, receipt `aborted` (`abort_reason: cancelled`). Zgodnie z MCP odpowiedź na anulowane żądanie nie jest wysyłana (rmcp ją pomija); receipt trafia tylko do cache `request_id`. Anulowane `esp_control begin`, które jeszcze nie ruszyło, nie przyznaje lease.
-- **`request_id`:** lider pamięta przez 5 min `request_id → receipt` per połączenie. Powtórzenie zwraca ten sam receipt (także `uncertain`) bez ponownego wykonania. Zapamiętywane są tylko akcje, które ruszyły (sukces albo błąd z `outcome`), więc odmowę strażnika (np. `user_input_active`) można ponowić z tym samym `request_id`. Narzędzia: `esp_move`, `esp_click`, `esp_drag`, `esp_scroll`, `esp_keys`.
+- **`request_id`:** lider pamięta przez 5 min `request_id → receipt` per połączenie. Powtórzenie zwraca ten sam receipt (także `uncertain`) bez ponownego wykonania. Zapamiętywane są tylko akcje, które ruszyły (sukces albo błąd z `outcome`), więc odmowę strażnika (np. `user_input_active`) można ponowić z tym samym `request_id`. Narzędzia: `esp_move`, `esp_click`, `esp_drag`, `esp_scroll`, `esp_keys`, `esp_type`, `esp_paste`, `esp_media`.
 
 **Receipt akcji:**
 
@@ -472,7 +495,7 @@ Opisy narzędzi muszą jasno mówić modelowi: współrzędne są w pikselach ek
 
 ## 9. Konfiguracja
 
-`%APPDATA%\espmouse\config.toml` (+ zmienne `ESPMOUSE_<KLUCZ>`, np. `ESPMOUSE_LEASE_IDLE_S=60`; wygrywają z plikiem, `--port` wygrywa z obydwoma). Nieznany klucz, zły typ albo wartość spoza zakresu → cała konfiguracja odrzucona, obowiązują wartości domyślne, a `esp_status` pokazuje `config_error` (literówka nie może wyłączyć strażnika). Zakresy: `watchdog_ms` 500..10000, `lease_idle_s` 10..86400, `type_per_key_ms` 2..200, `tolerance_px` 0..50, `screenshot_max_width` 100..3840. Przy `allow_*` receipt ma `guards_degraded: true`.
+`%APPDATA%\espmouse\config.toml` (+ zmienne `ESPMOUSE_<KLUCZ>`, np. `ESPMOUSE_LEASE_IDLE_S=60`; wygrywają z plikiem, `--port` wygrywa z obydwoma). Nieznany klucz, zły typ albo wartość spoza zakresu → cała konfiguracja odrzucona, obowiązują wartości domyślne, a `esp_status` pokazuje `config_error` (literówka nie może wyłączyć strażnika). `paste_enabled` (bool, domyślnie `false`) włącza `esp_paste`. Zakresy: `watchdog_ms` 500..10000, `lease_idle_s` 10..86400, `type_per_key_ms` 2..200, `tolerance_px` 0..50, `screenshot_max_width` 100..3840. Przy `allow_*` receipt ma `guards_degraded: true`.
 
 ```toml
 port = "auto"            # albo "COM7"
@@ -484,9 +507,22 @@ redact_text = true
 type_per_key_ms = 12
 tolerance_px = 1
 screenshot_max_width = 1568
+paste_enabled = false    # esp_paste (§7.7)
 ```
 
-Instalacja w kliencie MCP (README):
+### 9.1 Instalator klientów (M5)
+
+- **`espmouse install [--dry-run]`:**
+  1. Kopiuje własny plik do `%LOCALAPPDATA%\espmouse\bin\espmouse.exe`, chyba że już stamtąd działa. Istniejący plik zostaje przemianowany na `espmouse.exe.old` (poprzedni `.old` usuwany). Rename działa także wtedy, gdy stary lider nadal działa; nowe procesy startują już z nowego pliku.
+  2. Rejestruje serwer `espmouse` = `{command: <ten plik>, args: ["mcp"]}` w znalezionych klientach:
+     - **Claude Code** (`claude` w `PATH`): gdy `claude mcp get espmouse` pokazuje zakres `User` i tę samą komendę z `mcp` → bez zmian (wpis z innego zakresu, np. projektu, się nie liczy); inaczej `claude mcp remove espmouse -s user` i `claude mcp add -s user espmouse -- <plik> mcp`. Pliku `~/.claude.json` nie edytujemy bezpośrednio, bo działające sesje Claude Code nadpisują go na bieżąco.
+     - **Claude Desktop** i **Cursor**: klucz `mcpServers.espmouse` w `claude_desktop_config.json` albo `mcp.json`. Claude Desktop: każdy istniejący z plików `%APPDATA%\Claude\claude_desktop_config.json` i `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\claude_desktop_config.json` (wersja ze Sklepu, MSIX, może czytać kopię prywatną); gdy żaden nie istnieje, a jest katalog `%APPDATA%\Claude\`, plik powstaje tam. Cursor: `%USERPROFILE%\.cursor\mcp.json`, gdy istnieje katalog `.cursor`. Pozostałe klucze i ich kolejność zostają, przed zapisem kopia `.bak`, zapis atomowy (plik tymczasowy + rename). Tuż przed podmianą plik jest czytany ponownie: inna zawartość niż przy pierwszym odczycie (klient zapisał go w międzyczasie) → `failed` bez zapisu, z prośbą o zamknięcie klienta i ponowienie. Plik, który nie jest poprawnym JSON-em, nie jest ruszany (`failed`).
+     - **Codex CLI** (`%USERPROFILE%\.codex\config.toml` istnieje): bez tabeli `[mcp_servers.espmouse]` → dopisanie jej na końcu pliku (reszta pliku, z komentarzami, bez zmian); tabela z inną komendą → `manual` z gotowym fragmentem do wklejenia (TOML-a nie przepisujemy).
+  3. Wynik per klient: `added`, `updated`, `unchanged`, `manual`, `not_found` albo `failed` z powodem. Klienta trzeba zrestartować.
+- **`espmouse uninstall [--dry-run]`** usuwa z tych samych klientów tylko wpisy `espmouse`, które wskazują na plik instalatora z argumentem `mcp` (Codex: tabelę `[mcp_servers.espmouse]` do następnego nagłówka tabeli, gdy ma tę komendę). Wpis z inną komendą albo argumentami (ustawiony ręcznie) zostaje i ma wynik `manual`. Plik w `bin` zostaje, bo może go trzymać działający lider; wydruk podaje ścieżkę.
+- `--dry-run` wypisuje, co by się zmieniło, bez zapisu.
+
+Ręczna instalacja w kliencie MCP (README):
 
 ```json
 { "mcpServers": { "espmouse": { "command": "C:\\Tools\\espmouse.exe", "args": ["mcp"] } } }
@@ -525,6 +561,9 @@ Instalacja w kliencie MCP (README):
 | `ipc_untrusted_server` | nie | pipe należy do innego użytkownika |
 | `bad_args` | nie | |
 | `aborted` | nie | patrz `abort_reason` |
+| `paste_disabled` | nie | `esp_paste` wyłączone; poproś użytkownika o `paste_enabled = true` w config.toml albo użyj `esp_type` |
+| `clipboard_busy` | tak | inny program trzyma schowek; ponów za chwilę |
+| `clipboard_changed` | tak | inny program zmienił schowek przed wklejeniem; nic nie wklejone |
 
 ---
 
@@ -571,7 +610,8 @@ Instalacja w kliencie MCP (README):
 - **M2 - firmware:** taski, slot, sesje, safety, LED, TWDT, reset reason; testy HIL bezpieczeństwa.
 - **M3 - host core:** device, elekcja lidera, lease, rmcp, `esp_status/control/move/click/drag/scroll/button/keys/release_all/calibrate`, kalibracja, wszyscy strażnicy (§7.3), audit.
 - **M4 - tekst, zrzuty, wydanie:** `esp_type`, `esp_screenshot` + przestrzeń zrzutu, `esp_input_status`, lab + selftest, CI, release `.exe` + `.bin` (esptool / ESP Web Tools).
-- **v2:** tryb zdalny (UART + lekki agent readback na PC sterowanym, egzekwujący secure desktop), uwierzytelnianie ramek z parowaniem przy transporcie zdalnym, paste przez schowek (opt-in, kontrola `GetClipboardSequenceNumber`, wykluczenie z historii schowka), Consumer Control, Linux X11/macOS, instalator klientów, NKRO, digitizer (gdy S0 wykaże potrzebę), dyktowanie (INMP441 + whisper.cpp), adaptacyjne `per_key_ms`.
+- **M5 - schowek, multimedia, instalator:** `esp_paste` (opt-in, kontrola `GetClipboardSequenceNumber`, wykluczenie z historii schowka), `esp_media` + firmware 0.3.0 (Consumer Control), `espmouse install/uninstall`.
+- **v2:** tryb zdalny (UART + lekki agent readback na PC sterowanym, egzekwujący secure desktop), uwierzytelnianie ramek z parowaniem przy transporcie zdalnym, Linux X11/macOS, NKRO, digitizer (gdy S0 wykaże potrzebę), dyktowanie (INMP441 + whisper.cpp), adaptacyjne `per_key_ms`, przywracanie schowka po `esp_paste` (R12).
 
 ---
 
@@ -603,6 +643,7 @@ Instalacja w kliencie MCP (README):
 | R8 | F6 (Codex r0): pełne bajty deskryptora w specu | zmodyfikowane | Spec opisuje deskryptor pole po polu. Bajty powstają w S0 i są artefaktem testowym (`hid_descriptor.hex`), a nie tekstem specu. |
 | R9 | Codex M1 r3: symulator nie odwzorowuje faz down/up wewnątrz CLICK/TAP/TYPE w `STATUS` | odrzucone (udokumentowane) | Host czyta `STATUS` przed akcją, nie w jej trakcie; przerwanie zawsze kończy się neutralem, więc wynik dla hosta jest ten sam. Fazy wewnątrz akcji sprawdzają testy HIL firmware (§11.4). Ograniczenie opisane w nagłówku `device.rs`. |
 | R10 | Codex M3 r4 P1: anulowanie MCP przetworzone przez rmcp po 50 ms okna, ale przed wysłaniem odpowiedzi na `esp_button down` zostawia przycisk wciśnięty bez wiedzy klienta | odrzucone (udokumentowane) | Okno to mikrosekundy w pętli zdarzeń rmcp między zwrotem handlera a wysłaniem odpowiedzi; serwer nie widzi, czy rmcp odpowiedź wysłał, a zamknięcie okna wymaga zmian w rmcp. Skutek jest ograniczony: max hold zwalnia przycisk po 30 s (§5.5), ruch użytkownika natychmiast (Raw Input, §7.3), a następna akcja właściciela trafia na `button_held`. Anulowanie w trakcie akcji i do 50 ms po niej jest obsłużone. Komentarz `ponytail:` w `mcp.rs`. |
+| R12 | M5: przywracanie poprzedniej zawartości schowka po `esp_paste` | odłożone (v2) | Przywrócenie wymaga kopii wszystkich formatów (część to uchwyty GDI albo dane renderowane z opóźnieniem przez inny program) i pewności, że cel już odczytał tekst. Windows nie sygnalizuje odczytu przy danych zapisanych od razu, a przywrócenie przed odczytem wkleiłoby celowi poprzednią zawartość schowka użytkownika (np. skopiowane hasło). Dlatego tekst zostaje w schowku, co mówi receipt, a funkcja jest opt-in. |
 | R11 | Codex M4 r5 P1: między ostatnią kontrolą układu monitorów (po pozycjonowaniu) a `CLICK`/`DRAG` jest jeszcze obieg `KEYS` z modyfikatorami (1-2 ms); zmiana rozdzielczości dokładnie wtedy kliknie współrzędnymi starego zrzutu | odrzucone (udokumentowane) | Ta sama klasa co R10: każda kolejna kontrola zostawia okno do następnego raportu HID, więc nie da się go zamknąć. Układ jest sprawdzany przed ruchem, względem użytej kalibracji i po pozycjonowaniu. Zmiana trybu ekranu trwa setki ms i przebudowuje zawartość ekranu, więc kliknięcie w tym oknie trafia w ekran w trakcie przełączania. Kursor i tak był już na celu ze starego układu. |
 
 ---
@@ -687,6 +728,19 @@ Instalacja w kliencie MCP (README):
   - Pominięte świadomie: strona `lab/` i `selftest --lab` (testy akceptacyjne robią `tools/hil_*.py` na oknie `hil_target.py`: liczniki zdarzeń, pole tekstowe, okno kradnące fokus), CI (brak zdalnego repozytorium i runnera Windows; testy dispatchera i zrzutów potrzebują interaktywnego pulpitu), parametr `cursor` zrzutu.
   - Do zrobienia z użytkownikiem: Windows 10.
   - Odkrycie: po wielu godzinach bezczynności pierwszy ruch raz chybił o 1 px mimo 2 korekt (tolerancja 0); kolejne 28 ruchów trafiło w 0 px. To samo zjawisko co „Windows zignorował pierwsze raporty abs” w M3.
+
+### M5 - schowek, multimedia, instalator
+
+- `esp_paste` (§7.7), `esp_media` + firmware 0.3.0 (raport ID 4, `CONSUMER`, caps b3, `bcdDevice` 0x0101; §5.2, §5.6, §6.3), `espmouse install/uninstall` (§9.1).
+- Testy: proto i C++ (wektory `CONSUMER`, limity), symulator (`esp_media` wysyła `CONSUMER`, firmware bez caps b3 → `firmware_incompatible`, `esp_paste` bez opt-in → `paste_disabled`), jednostkowe (`\n` → `\r\n`, NUL; JSON klientów: dodanie, aktualizacja, bez zmian, zły JSON nietknięty, kolejność kluczy; Codex: dopisanie, wykryta tabela, usunięcie). Testy jednostkowe nie dotykają prawdziwego schowka (jest wspólny z użytkownikiem).
+- HIL `tools/hil_m5.py`:
+  - wklejenie tekstu z polskimi znakami, emoji i CJK w pole `hil_target.py`, formaty wykluczające obecne w schowku, `paste_disabled` bez opt-in. Część ze schowkiem rusza tylko wtedy, gdy schowek użytkownika jest pusty albo ma wyłącznie tekst (inaczej jest pomijana, bo kopia samego tekstu zniszczyłaby pozostałe formaty); tekst jest zapisany przed testem i przywrócony po nim;
+  - Consumer Control widziany przez Raw Input (strona 0x0C, własne okno skryptu): `esp_media mute` ×2 daje raporty `0xE2`, `0`, `0xE2`, `0` (wyciszenie wraca do stanu wyjściowego); `esp_release_all` w trakcie `esp_media mute` z `count` 50 kończy się raportem `0` (neutral po przerwaniu), a nieparzysta liczba naciśnięć jest wyrównana jednym `mute`. BOOT i USB suspend przechodzą przez tę samą sekwencję neutralną (§5.4);
+  - `install --dry-run` i `uninstall --dry-run` na prawdziwym profilu.
+- Kryterium: testy jednostkowe, symulator i HIL zielone na Windows 11.
+- **Stan (2026-11-30): zrobione na Windows 11.** Firmware 0.3.0 wgrany. `cargo test` (36 testów hosta + proto + wektory), testy C++ protokołu 196/196, clippy bez ostrzeżeń. Na płytce: `tools/hil_m5.py` 11/11, regresja `hil_m4` 15/15, `hil_m3` 25/25, `espmouse selftest` 23/23; `install --dry-run` i `uninstall --dry-run` na prawdziwym profilu. Wersja hosta 0.3.0, paczka `dist\espmouse-0.3.0.zip`.
+  - Review Codex: spec-r1 7 znalezisk (4×P1, 3×P2), kod r1 4 (3×P1, 1×P2), r2 3×P1, r3 1×P1, r4 APPROVE; wszystkie poprawione (kontrola treści schowka przed skrótem, bloki schowka przygotowane przed `EmptyClipboard`, kontrola konfliktu zapisu konfiguracji klienta, uninstall tylko własnych wpisów, ścieżki Claude Desktop MSIX, zakres `User` w `claude mcp get`, binarka kopiowana najpierw do `.new`, HIL chroniący schowek i stan wyciszenia użytkownika).
+  - Odkrycie: Windows zamienia klawisze Consumer Control na wejście klawiatury z `hDevice = 0`, więc strażnik Raw Input ich nie bierze za użytkownika. Raz, zaraz po wgraniu firmware, wszystkie `esp_media` przerwał `user_interrupt` (najpewniej ruch użytkownika przy płytce); kolejne przebiegi czyste.
 
 ### Ryzyka
 
