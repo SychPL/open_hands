@@ -20,7 +20,7 @@ ESP32-S3-DevKitC-1 (or another S3 board with native USB, e.g. ESP32-S3-Zero). Co
 
 - **Emergency stop:** a short press of `BOOT` stops the action, releases everything and disarms the device. To arm it again, hold `BOOT` for 2 s. The agent cannot do this for you.
 - The hardware cut-off is pulling the USB cable.
-- There is no status LED yet (the firmware does not drive the board's RGB LED); `oh status` shows whether the board is armed.
+- Status LED (firmware 0.3.2+): green = armed with a host connected, yellow = armed, no host, red = disarmed, red blinking = fault (a release failed; hold `BOOT` 2 s), blue flash = an action, purple flash = the watchdog or max hold released everything. The release firmware drives the LED pins of ESP32-S3-DevKitC-1 v1.0 and v1.1 and ESP32-S3-Zero; for another board set `OPEN_HANDS_LED_GPIOS` in Kconfig.
 
 ## Installation
 

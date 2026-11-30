@@ -57,7 +57,7 @@ Three FreeRTOS tasks (§5.4), in `firmware/main/engine.cpp`:
 - **safety_task** runs the session watchdog (no frame of the current session for `wd_ms`,
   default 1.5 s, while something is held or running), the max-hold timer (nothing stays pressed
   longer than `OPEN_HANDS_MAX_HOLD_MS`, default 30 s, Kconfig range 1-120 s), the `BOOT`
-  emergency stop and the USB state. It never sends HID itself; it bumps the cancel generation
+  emergency stop, the USB state and the status LED. It never sends HID itself; it bumps the cancel generation
   and wakes exec_task.
 
 The host keeps the session alive: its device thread (`host/open-hands/src/device.rs`) sends
@@ -71,7 +71,9 @@ watchdog (1 s) resets a hung firmware, and Windows releases everything on re-enu
 Arming: a short press of `BOOT` disarms the device and the host cannot arm it again. A person
 arms it by holding `BOOT` for 2 s; a normal reset (power-on, `RESET` button, USB) also starts
 armed (Kconfig `OPEN_HANDS_ARMED_ON_POWERON`), a crash reset (panic, watchdog, brownout) starts
-disarmed. There is no status LED yet: SPEC §5.5 describes one, the firmware does not drive it.
+disarmed. `firmware/main/led.cpp` drives the status LED from safety_task (colours in SPEC §5.5
+and the README): a WS2812 on each GPIO of `OPEN_HANDS_LED_GPIOS`, by default the LED pins of
+the supported boards (48, 38, 21).
 `firmware/main/usb_hid.cpp` has the descriptors and the TinyUSB callbacks.
 
 ## Frame protocol (`firmware/components/protocol/`, `host/proto/`)
@@ -221,7 +223,7 @@ writes it into SPEC §16 and has it reviewed. Code comes after that.
   `$env:UPDATE_VECTORS=1; cargo test -p open-hands-proto --test vectors; Remove-Item Env:UPDATE_VECTORS`
   (otherwise later test runs keep regenerating instead of checking).
 - **Another board:** any ESP32-S3 with native USB works; check that its stop button is on the
-  GPIO in Kconfig (`OPEN_HANDS_BOOT_GPIO`, default 0). Others with TinyUSB (ESP32-S2, RP2040)
+  GPIO in Kconfig (`OPEN_HANDS_BOOT_GPIO`, default 0) and set its LED pin in `OPEN_HANDS_LED_GPIOS`. Others with TinyUSB (ESP32-S2, RP2040)
   need the engine and the descriptors ported, while the protocol component is portable.
 - **Linux or macOS host:** the Windows-specific parts are `win.rs` (cursor, windows, desktops,
   Raw Input, called from many places in `dispatch.rs`), `screen.rs` (monitor geometry),

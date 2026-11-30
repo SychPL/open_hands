@@ -29,6 +29,7 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#include "led.h"
 #include "usb_hid.h"
 
 namespace open_hands {
@@ -42,7 +43,7 @@ const char* TAG = "engine";
 
 enum AbortReason : uint8_t { kAbortCmd = 1, kBoot = 2, kWatchdog = 3, kMaxHold = 4, kUsb = 5, kNewSession = 6 };
 constexpr uint8_t kFaultNeutral = 1;
-constexpr uint8_t kFwVersion[3] = {0, 3, 1};
+constexpr uint8_t kFwVersion[3] = {0, 3, 2};
 
 struct Slot {
     bool used;
@@ -77,6 +78,7 @@ struct State {
     Held held[19];
     uint8_t held_n;
     uint8_t last_evt;
+    bool fault;  // a neutral sequence failed; cleared when a person arms the board again
 };
 
 State S;
@@ -345,6 +347,7 @@ bool neutral() {
         S.held_n = 0;
         if (fault) {
             S.armed = false;
+            S.fault = true;
             ev = make_event(code::kEvtFault, kFaultNeutral);
         }
     }
@@ -595,6 +598,17 @@ void rx_task(void*) {
 
 // ---- safety task
 
+// Status LED colour (SPEC 5.5): green = armed with a host session, yellow = armed without one,
+// red = disarmed, red blinking = fault, blue while an action runs (at least 80 ms), purple for
+// 300 ms after the watchdog or max hold fired. Dim: the LED sits next to the user.
+led::Rgb led_colour(uint32_t now, uint32_t purple_until, uint32_t blue_until) {
+    constexpr uint8_t L = 24;
+    if (static_cast<int32_t>(purple_until - now) > 0) return {L, 0, L};
+    if (!S.armed) return (S.fault && (now / 250) % 2) ? led::Rgb{0, 0, 0} : led::Rgb{L, 0, 0};
+    if (static_cast<int32_t>(blue_until - now) > 0) return {0, 0, L};
+    return S.session_active ? led::Rgb{0, L, 0} : led::Rgb{L, L / 2, 0};
+}
+
 void safety_task(void*) {
     esp_task_wdt_add(nullptr);
     const gpio_num_t boot = static_cast<gpio_num_t>(CONFIG_OPEN_HANDS_BOOT_GPIO);
@@ -603,12 +617,14 @@ void safety_task(void*) {
     bool pressed = false, armed_by_hold = false;
     bool was_ready = usb::ready(), was_dtr = usb::dtr();
     uint8_t last_leds = usb::kbd_leds();
+    uint32_t purple_until = 0, blue_until = 0;
     for (;;) {
         esp_task_wdt_reset();
         vTaskDelay(pdMS_TO_TICKS(10));
         const uint32_t now = now_ms();
         PendingEvent evs[4];
         int n_ev = 0;
+        led::Rgb colour{};
 
         // BOOT: debounce 30 ms; press = stop + disarm at once, 2 s hold = arm (SPEC 5.5)
         const int raw = gpio_get_level(boot);
@@ -630,6 +646,7 @@ void safety_task(void*) {
             armed_by_hold = true;
             Lock l;
             S.armed = true;
+            S.fault = false;
             evs[n_ev++] = make_event(code::kEvtKill, 1);
         }
 
@@ -671,12 +688,17 @@ void safety_task(void*) {
                 if (n_ev < 4) evs[n_ev++] = make_event(code::kEvtWatchdog, S.buttons, S.mods);
                 request_cancel(kWatchdog);
                 S.last_rx = now;  // fire again only after another full period if neutral failed
+                purple_until = now + 300;
             } else if (S.held_n && longest_hold(now) >= CONFIG_OPEN_HANDS_MAX_HOLD_MS) {
                 if (n_ev < 4) evs[n_ev++] = make_event(code::kEvtMaxHold, S.buttons, S.mods);
                 request_cancel(kMaxHold);
                 for (uint8_t i = 0; i < S.held_n; i++) S.held[i].since = now;
+                purple_until = now + 300;
             }
+            if (running) blue_until = now + 80;
+            colour = led_colour(now, purple_until, blue_until);
         }
+        led::show(colour);  // outside the lock: a refresh takes tens of microseconds
         for (int i = 0; i < n_ev; i++) send_event(evs[i]);
     }
 }
@@ -716,6 +738,7 @@ void start() {
     io.mode = GPIO_MODE_INPUT;
     io.pull_up_en = GPIO_PULLUP_ENABLE;
     gpio_config(&io);
+    led::init();
 
     xTaskCreate(exec_task, "exec", 4096, nullptr, 6, &g_exec);
     xTaskCreate(rx_task, "rx", 4096, nullptr, 5, nullptr);

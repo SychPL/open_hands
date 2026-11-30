@@ -11,6 +11,14 @@ menu "open_hands"
             After a crash reset (panic, watchdog, brownout, ...) the device always starts
             disarmed; re-arming needs BOOT held for 2 s (SPEC 5.5).
 
+    config OPEN_HANDS_LED_GPIOS
+        string "Status LED (WS2812) GPIOs, comma separated, empty for none"
+        default "48,38,21"
+        help
+            The release firmware drives the RGB LED of the supported boards at once:
+            ESP32-S3-DevKitC-1 v1.0 (GPIO48), v1.1 (GPIO38) and ESP32-S3-Zero (GPIO21).
+            For your own board, list only its LED pin. Colours: SPEC 5.5.
+
     config OPEN_HANDS_MAX_HOLD_MS
         int "Max hold: release inputs held longer than this (ms)"
         default 30000

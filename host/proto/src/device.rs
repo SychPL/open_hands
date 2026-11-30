@@ -66,7 +66,7 @@ impl Device {
     /// `session_seed`: random start of the session counter (SPEC 5.5).
     pub fn new(boot_id: u32, session_seed: u16) -> Device {
         Device {
-            fw: [0, 3, 1],
+            fw: [0, 3, 2],
             caps: CAPS_V1 | CAPS_CONSUMER,
             boot_id,
             armed: true,
