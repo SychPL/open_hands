@@ -773,6 +773,8 @@ Stara nazwa zostaje tylko w historii (`spike/`, `.specs/review/`, rejestr i chan
 
 **Testy:** `cargo test` i clippy, wektory przegenerowane, testy C++ protokołu, build firmware od zera. Na płytce: host 0.3.1 z firmware 0.3.0 (zgodność), potem firmware 0.3.1, Menedżer urządzeń pokazuje `open_hands`, `oh selftest` 23/23, `hil_m3.py`, `hil_m4.py`, `hil_m5.py` zielone na nowej binarce.
 
+**Stan (2026-11-30): zrobione na Windows 11.** Firmware 0.3.1 wgrany, Windows pokazuje `open_hands`, `open_hands control`, `open_hands hid`. `cargo test` 36 testów hosta + proto + wektory, clippy czysto, C++ 196/196. Na płytce: `oh selftest` 23/23, `hil_m3.py` 25/25, `hil_m4.py` 15/15, `hil_m5.py` 11/11; wcześniej `oh status` z firmware 0.3.0 (zgodność). U użytkownika stara instalacja usunięta ręcznie, `oh install` zarejestrował `open_hands` w Claude Code, Claude Desktop i Codex CLI. Repozytorium `SychPL/open_hands`, gałąź `main`.
+
 ### Ryzyka
 
 | Ryzyko | Wpływ | Mitygacja |
