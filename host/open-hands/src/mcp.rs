@@ -30,6 +30,21 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
     Tool::new(name, description, schema_for_type::<T>())
 }
 
+/// The argument names a tool declares in its input schema (the audit keeps only these in clear).
+pub fn fields(tool: &str) -> &'static [String] {
+    static ALL: std::sync::OnceLock<std::collections::HashMap<String, Vec<String>>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        tools()
+            .into_iter()
+            .map(|t| {
+                let names = t.input_schema.get("properties").and_then(|p| p.as_object()).map(|o| o.keys().cloned().collect());
+                (t.name.to_string(), names.unwrap_or_default())
+            })
+            .collect()
+    });
+    all.get(tool).map(Vec::as_slice).unwrap_or_default()
+}
+
 fn tools() -> Vec<Tool> {
     vec![
         Tool::new(
