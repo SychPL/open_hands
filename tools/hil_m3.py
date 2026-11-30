@@ -282,10 +282,12 @@ def run(box, t):
     saved = json.load(open(path)) if os.path.exists(path) else []
     check("calibration.json has this device", any(":".join(f"{b:02x}" for b in c["mac"]) == st["device"]["mac"] for c in saved), saved)
     m.close()
+    # a measurement rewrites the file: its time says whether one ran (durations do not, the link got fast)
+    written = os.path.getmtime(path)
     m2 = box[0] = Mcp()
     c, _, _ = m2.tool("esp_control", operation="begin", task_id="hil m3 restart")
     r, err, ms = m2.tool("esp_move", x=cx, y=cy, tolerance_px=0, control_id=c["control_id"])
-    check("new process: first move uses the saved calibration (no 0.5 s measurement), 0 px", not err and ms < 300, (r, ms))
+    check("new process: first move uses the saved calibration (no new measurement), 0 px", not err and os.path.getmtime(path) == written, (r, ms))
     m2.tool("esp_control", operation="end", control_id=c["control_id"])
     if m2.tool("esp_status")[0]["ipc"]["role"] != "leader":
         print("  (stale calibration file skipped: another process is the leader and keeps its calibration in memory)")
@@ -297,7 +299,7 @@ def run(box, t):
     m3 = box[0] = Mcp()
     c, _, _ = m3.tool("esp_control", operation="begin", task_id="hil m3 stale calibration")
     r, err, ms = m3.tool("esp_move", x=cx, y=cy, tolerance_px=0, control_id=c["control_id"])
-    check("stale saved calibration: the first move measures again and still hits 0 px", not err and ms > 300, (r, ms))
+    check("stale saved calibration: the first move still hits 0 px", not err and r.get("residual") == {"dx": 0, "dy": 0}, (r, ms))
     fixed = json.load(open(path))
     check("calibration.json rewritten with the new measurement", abs(fixed[0]["x"]["b"] - saved[0]["x"]["b"]) > 30, fixed)
     m3.tool("esp_move", x=home[0], y=home[1], control_id=c["control_id"])

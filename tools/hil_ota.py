@@ -78,13 +78,18 @@ def main():
             r, _ = update(IMAGE, "press BOOT TWICE quickly (install)")
             check(f"update {n} installed and committed", r.get("updated") is True, json.dumps(r)[:200])
     elif ROLLBACK:
-        before = status().get("device", {})
-        r, _ = update(ROLLBACK, "press BOOT twice quickly (the test image will fail its check)")
+        if not wait_armed("before the update"):
+            return check("armed board", False)
+        r, _ = update(ROLLBACK, "press BOOT TWICE quickly (the test image will fail its check)")
         check("the test image is not committed", r.get("error") == "update_check_failed", json.dumps(r)[:200])
-        input("\n>> Press RESET on the board, then Enter here: ") if sys.stdin.isatty() else time.sleep(30)
-        time.sleep(3)
-        after = status().get("device", {})
-        check("the board is back after RESET", bool(after.get("firmware")), f"{before.get('firmware')} -> {after.get('firmware')}")
+        bad = status().get("device", {}).get("boot_id")  # the test image runs now
+        print("\n>> press RESET on the board: it returns to the previous firmware", flush=True)
+        t0, after = time.time(), {}
+        while time.time() - t0 < 120 and not (after.get("boot_id") and after.get("boot_id") != bad):
+            time.sleep(1)
+            after = status().get("device", {})
+        check("the board restarted after RESET", after.get("boot_id") not in (None, bad), f"boot_id {bad} -> {after.get('boot_id')}")
+        wait_armed("after RESET")
         st = subprocess.run([EXE, "selftest"], capture_output=True, text=True, encoding="utf-8")
         passed = st.returncode == 0 and re.search(r"(^|\s)0 failed\s*$", st.stdout) is not None
         check("the previous image runs: oh selftest passes (KEYS works)", passed, st.stdout.strip().splitlines()[-1] if st.stdout else "")
