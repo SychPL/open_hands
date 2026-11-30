@@ -19,6 +19,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: write # starts the Pages workflow below
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -41,3 +42,8 @@ jobs:
           $notes = (Get-Content tools/release-notes.md -Raw).Replace('{version}', $v)
           Set-Content notes.md $notes
           gh release create "${{ github.ref_name }}" "dist/open_hands-$v.zip" dist/SHA256SUMS.txt --title "open_hands $v" --notes-file notes.md
+      # a release created with GITHUB_TOKEN starts no "release: published" workflow; a dispatch does
+      - name: Project page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "${{ github.repository }}"

@@ -247,7 +247,7 @@ A tag `v<version>` runs `.github/workflows/release.yml`: the CI checks, the firm
 ESP-IDF container, then `tools/release.ps1` on Windows, which builds `oh.exe`, checks that the
 host, firmware and tag versions match (also the version inside the firmware image), writes the
 ESP Web Tools `manifest.json` and `flash.txt`, and zips the bundle; the GitHub Release gets the
-zip and, next to it, `SHA256SUMS.txt`. Publishing a release runs `.github/workflows/pages.yml`,
+zip and, next to it, `SHA256SUMS.txt`. Then the release workflow starts `.github/workflows/pages.yml`,
 which copies the firmware of the latest release (normally the one just published) next to
 `site/` and deploys the project page with the browser flasher.
 
