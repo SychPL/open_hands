@@ -11,12 +11,23 @@
 //! relies on them: its guards read STATUS before an action). Those phases are covered by
 //! HIL tests of the real firmware (SPEC 11.4).
 
-use crate::cmd::{code, AbortReason, Command, Event, HelloInfo, Reply, Status, StatusInfo, CAPS_CONSUMER, CAPS_V1, PROTO};
+use crate::cmd::{code, AbortReason, Command, Event, HelloInfo, Reply, Status, StatusInfo, CAPS_CONSUMER, CAPS_OTA, CAPS_V1, PROTO};
 use crate::crc::crc16;
 use crate::frame::{Frame, MAX_PAYLOAD};
 
 pub const DEFAULT_WD_MS: u16 = 1500;
 pub const DEFAULT_MAX_HOLD_MS: u32 = 30_000;
+/// Size of an OTA slot (firmware/partitions.csv).
+pub const OTA_SLOT: u32 = 0xF0000;
+
+/// Firmware update state (SPEC 16 M12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ota {
+    Idle,
+    Transfer { size: u32, digest: [u8; 32], image: Vec<u8>, last: Option<(u32, Vec<u8>)> },
+    Await { digest: [u8; 32] },
+    Committed { digest: [u8; 32] },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SlotState {
@@ -60,14 +71,19 @@ pub struct Device {
     pub last_evt: u8,
     /// Number of neutral sequences sent (release_all calls that had a mounted USB).
     pub neutral_count: u32,
+    ota: Ota,
+    /// The running image waits for OTA_COMMIT (its digest); a reset would roll it back.
+    pub pending_verify: Option<[u8; 32]>,
+    ota_end_memo: Option<(u16, u16)>,
+    ota_commit_memo: Option<(u16, u16, Reply)>,
 }
 
 impl Device {
     /// `session_seed`: random start of the session counter (SPEC 5.5).
     pub fn new(boot_id: u32, session_seed: u16) -> Device {
         Device {
-            fw: [0, 3, 2],
-            caps: CAPS_V1 | CAPS_CONSUMER,
+            fw: [0, 4, 0],
+            caps: CAPS_V1 | CAPS_CONSUMER | CAPS_OTA,
             boot_id,
             armed: true,
             reset_reason: 1,
@@ -87,6 +103,10 @@ impl Device {
             usb_suspended: false,
             last_evt: 0,
             neutral_count: 0,
+            ota: Ota::Idle,
+            pending_verify: None,
+            ota_end_memo: None,
+            ota_commit_memo: None,
         }
     }
 
@@ -180,6 +200,9 @@ impl Device {
             // HELLO reply: the host waiting on it gets a definite outcome (as the firmware does)
             self.cancel(now, AbortReason::NewSession, &mut out);
             self.release_all();
+            if matches!(self.ota, Ota::Transfer { .. } | Ota::Await { .. }) {
+                self.ota = Ota::Idle; // a new session drops an update that is not confirmed
+            }
             self.session = self.session.wrapping_add(1).max(1);
             self.session_active = true;
             self.slot = None;
@@ -218,9 +241,146 @@ impl Device {
                 self.release_all();
                 reply(&mut out, s, Reply::new(cmd_code, Status::Ok, vec![]));
             }
+            ota @ (Command::OtaBegin { .. } | Command::OtaData { .. } | Command::OtaEnd | Command::OtaCommit { .. } | Command::OtaAbort) => {
+                let r = self.receive_ota(f, ota, &mut out);
+                reply(&mut out, s, r);
+            }
             action => self.receive_action(now, f, action, &mut out),
         }
         out
+    }
+
+    /// OTA_BEGIN..OTA_ABORT, as the firmware handles them (SPEC 16 M12).
+    fn receive_ota(&mut self, f: &Frame, cmd: Command, out: &mut Vec<Frame>) -> Reply {
+        let (s, k) = (self.session, f.kind);
+        let failed = |err: u8| Reply::new(k, Status::OtaFailed, vec![err]);
+        let ok = || Reply::new(k, Status::Ok, vec![]);
+        let dup = |mut r: Reply| {
+            r.duplicate = true;
+            r
+        };
+        match cmd {
+            Command::OtaBegin { size, sha256 } => {
+                if matches!(self.ota, Ota::Committed { .. }) || self.running() || self.held() {
+                    return Reply::new(k, Status::Busy, vec![]);
+                }
+                if !self.armed {
+                    return Reply::new(k, Status::Disarmed, vec![]);
+                }
+                self.ota = Ota::Idle;
+                self.ota_end_memo = None;
+                if !(32..=OTA_SLOT).contains(&size) {
+                    return Reply::new(k, Status::BadArgs, vec![]);
+                }
+                if self.pending_verify.is_some() {
+                    return failed(1); // ESP-IDF refuses esp_ota_begin before the running image is committed
+                }
+                self.ota = Ota::Transfer { size, digest: sha256, image: Vec::new(), last: None };
+                Reply::new(k, Status::Ok, OTA_SLOT.to_le_bytes().to_vec())
+            }
+            Command::OtaData { offset, data } => {
+                let Ota::Transfer { size, image, last, .. } = &mut self.ota else { return Reply::new(k, Status::BadArgs, vec![]) };
+                if last.as_ref().is_some_and(|(o, d)| *o == offset && *d == data) {
+                    return dup(ok());
+                }
+                if offset as usize != image.len() || image.len() + data.len() > *size as usize {
+                    return Reply::new(k, Status::BadArgs, vec![]);
+                }
+                image.extend_from_slice(&data);
+                *last = Some((offset, data));
+                ok()
+            }
+            Command::OtaEnd => {
+                if matches!(self.ota, Ota::Await { .. } | Ota::Committed { .. }) && self.ota_end_memo == Some((s, f.seq)) {
+                    return dup(ok());
+                }
+                let Ota::Transfer { size, digest, image, .. } = &self.ota else { return Reply::new(k, Status::BadArgs, vec![]) };
+                let (size, digest) = (*size, *digest);
+                let complete = image.len() == size as usize && image[image.len() - 32..] == digest;
+                let looks_like_an_image = image.first() == Some(&0xE9);
+                if !complete || !looks_like_an_image {
+                    self.ota = Ota::Idle;
+                    return failed(if complete { 4 } else { 3 });
+                }
+                self.ota = Ota::Await { digest };
+                self.ota_end_memo = Some((s, f.seq));
+                ok()
+            }
+            Command::OtaCommit { digest } => {
+                if let Some((ms, mq, r)) = &self.ota_commit_memo {
+                    if (*ms, *mq) == (s, f.seq) {
+                        return dup(r.clone());
+                    }
+                }
+                let r = match self.pending_verify {
+                    Some(d) if d == digest => {
+                        self.pending_verify = None;
+                        Reply::new(k, Status::Ok, d.to_vec())
+                    }
+                    Some(_) => failed(7), // another image runs: not committed, a reset rolls it back
+                    None => failed(6),
+                };
+                self.ota_commit_memo = Some((s, f.seq, r.clone()));
+                r
+            }
+            _ => {
+                if matches!(self.ota, Ota::Await { .. }) {
+                    self.event(out, Event::Ota { result: 0 });
+                }
+                if matches!(self.ota, Ota::Transfer { .. } | Ota::Await { .. }) {
+                    self.ota = Ota::Idle;
+                }
+                ok()
+            }
+        }
+    }
+
+    /// Test hook: the double press of BOOT. EVT_OTA 1 when an update waits (it is committed).
+    pub fn ota_gesture(&mut self) -> Vec<Frame> {
+        let mut out = Vec::new();
+        if let Ota::Await { digest } = self.ota {
+            self.release_all();
+            self.ota = Ota::Committed { digest };
+            self.event(&mut out, Event::Ota { result: 1 });
+        }
+        out
+    }
+
+    /// Test hook: a single press of BOOT while an update waits: it is cancelled (and, as any
+    /// press, the device disarms).
+    pub fn ota_single_press(&mut self) -> Vec<Frame> {
+        let mut out = Vec::new();
+        self.armed = false;
+        if matches!(self.ota, Ota::Await { .. }) {
+            self.ota = Ota::Idle;
+            self.event(&mut out, Event::Ota { result: 0 });
+        }
+        out
+    }
+
+    /// Test hook: a reset (RESET button, crash, power). An image that still waits for OTA_COMMIT
+    /// is rolled back by the bootloader: the previous one runs again.
+    pub fn reset(&mut self, boot_id: u32) {
+        self.pending_verify = None;
+        self.ota = Ota::Idle;
+        self.boot_id = boot_id;
+        self.session_active = false;
+        self.slot = None;
+        self.release_all();
+    }
+
+    /// Test hook: the restart after a confirmed update. The new image runs (new boot id, no
+    /// session) and waits for OTA_COMMIT.
+    pub fn ota_restart(&mut self, boot_id: u32) {
+        if let Ota::Committed { digest } = self.ota {
+            self.pending_verify = Some(digest);
+        }
+        self.ota = Ota::Idle;
+        self.boot_id = boot_id;
+        self.session_active = false;
+        self.slot = None;
+        self.armed = true; // a software reset starts armed
+        self.release_all();
     }
 
     fn receive_action(&mut self, now: u32, f: &Frame, cmd: Command, out: &mut Vec<Frame>) {
@@ -228,6 +388,9 @@ impl Device {
         let crc_p = crc16(&f.payload);
         let reply = |out: &mut Vec<Frame>, r: Reply| out.push(r.to_frame(s, f.seq));
 
+        if self.ota != Ota::Idle && self.slot.as_ref().is_none_or(|sl| sl.seq != f.seq) {
+            return reply(out, Reply::new(f.kind, Status::Busy, vec![])); // a firmware update runs
+        }
         // slot rules first: a retransmission must get the stored outcome (SPEC 6.2)
         if let Some(slot) = &self.slot {
             if slot.seq == f.seq {
@@ -772,5 +935,90 @@ mod tests {
         assert!(!d.armed && d.boot_id == 2 && !d.session_active);
         d.reboot(3, 1); // POWERON
         assert!(d.armed);
+    }
+}
+
+#[cfg(test)]
+mod ota_tests {
+    use super::*;
+
+    fn frame(d: &Device, seq: u16, c: &Command) -> Frame {
+        c.to_frame(d.session, seq)
+    }
+
+    fn status(out: &[Frame]) -> (Status, bool, Vec<u8>) {
+        let r = out.iter().rev().find_map(Reply::from_frame).unwrap();
+        (r.status, r.duplicate, r.data)
+    }
+
+    fn image() -> (Vec<u8>, [u8; 32]) {
+        let mut img = vec![0xE9u8; 1000];
+        let digest = [7u8; 32];
+        img[1000 - 32..].copy_from_slice(&digest);
+        (img, digest)
+    }
+
+    #[test]
+    fn transfer_confirm_restart_commit() {
+        let mut d = Device::new(1, 10);
+        d.receive(0, &Command::Hello { proto_min: 2, proto_max: 2, wd_ms: 1500, flags: 0 }.to_frame(0, 1));
+        let (img, digest) = image();
+        let out = d.receive(1, &frame(&d, 2, &Command::OtaBegin { size: img.len() as u32, sha256: digest }));
+        assert_eq!(status(&out), (Status::Ok, false, OTA_SLOT.to_le_bytes().to_vec()));
+        let mut seq = 3;
+        for (i, c) in img.chunks(240).enumerate() {
+            let f = frame(&d, seq, &Command::OtaData { offset: (i * 240) as u32, data: c.to_vec() });
+            assert_eq!(status(&d.receive(2, &f)).0, Status::Ok);
+            if i == 1 {
+                assert_eq!(status(&d.receive(2, &f)), (Status::Ok, true, vec![]), "retransmission of the last chunk");
+                let other = frame(&d, seq, &Command::OtaData { offset: 240, data: vec![0; c.len()] });
+                assert_eq!(status(&d.receive(2, &other)).0, Status::BadArgs, "other bytes at the same offset");
+            }
+            seq += 1;
+        }
+        // actions wait while an update runs
+        let click = frame(&d, seq, &Command::Click { button: 1, count: 1, hold_ms: 40, gap_ms: 80 });
+        assert_eq!(status(&d.receive(3, &click)).0, Status::Busy);
+        let end = frame(&d, seq + 1, &Command::OtaEnd);
+        assert_eq!(status(&d.receive(4, &end)), (Status::Ok, false, vec![]));
+        assert_eq!(status(&d.receive(4, &end)), (Status::Ok, true, vec![]), "lost OTA_END reply");
+        assert_eq!(d.ota_gesture().iter().filter_map(Event::from_frame).collect::<Vec<_>>(), vec![Event::Ota { result: 1 }]);
+        d.ota_restart(2);
+        d.receive(5, &Command::Hello { proto_min: 2, proto_max: 2, wd_ms: 1500, flags: 0 }.to_frame(0, 1));
+        let wrong = frame(&d, 2, &Command::OtaCommit { digest: [9; 32] });
+        assert_eq!(status(&d.receive(6, &wrong)), (Status::OtaFailed, false, vec![7]), "another image runs");
+        assert!(d.pending_verify.is_some(), "not committed: a reset rolls it back");
+        let mut rolled = Device::new(1, 10);
+        rolled.pending_verify = d.pending_verify;
+        rolled.reset(3);
+        rolled.receive(7, &Command::Hello { proto_min: 2, proto_max: 2, wd_ms: 1500, flags: 0 }.to_frame(0, 1));
+        let after = frame(&rolled, 2, &Command::OtaCommit { digest });
+        assert_eq!(status(&rolled.receive(8, &after)), (Status::OtaFailed, false, vec![6]), "rolled back: nothing to commit");
+        let commit = frame(&d, 3, &Command::OtaCommit { digest });
+        assert_eq!(status(&d.receive(6, &commit)), (Status::Ok, false, digest.to_vec()));
+        assert_eq!(status(&d.receive(6, &commit)), (Status::Ok, true, digest.to_vec()), "lost OTA_COMMIT reply");
+        assert_eq!(status(&d.receive(6, &frame(&d, 4, &Command::OtaCommit { digest }))), (Status::OtaFailed, false, vec![6]));
+    }
+
+    #[test]
+    fn bad_digest_single_press_and_disarmed() {
+        let mut d = Device::new(1, 10);
+        d.receive(0, &Command::Hello { proto_min: 2, proto_max: 2, wd_ms: 1500, flags: 0 }.to_frame(0, 1));
+        let (img, _) = image();
+        d.receive(1, &frame(&d, 2, &Command::OtaBegin { size: img.len() as u32, sha256: [1; 32] }));
+        for (i, c) in img.chunks(240).enumerate() {
+            d.receive(2, &frame(&d, 3 + i as u16, &Command::OtaData { offset: (i * 240) as u32, data: c.to_vec() }));
+        }
+        assert_eq!(status(&d.receive(3, &frame(&d, 20, &Command::OtaEnd))), (Status::OtaFailed, false, vec![3]));
+        let (img, digest) = image();
+        d.receive(4, &frame(&d, 21, &Command::OtaBegin { size: img.len() as u32, sha256: digest }));
+        for (i, c) in img.chunks(240).enumerate() {
+            d.receive(5, &frame(&d, 22 + i as u16, &Command::OtaData { offset: (i * 240) as u32, data: c.to_vec() }));
+        }
+        d.receive(6, &frame(&d, 40, &Command::OtaEnd));
+        let evs: Vec<_> = d.ota_single_press().iter().filter_map(Event::from_frame).collect();
+        assert_eq!(evs, vec![Event::Ota { result: 0 }]);
+        let begin = frame(&d, 41, &Command::OtaBegin { size: img.len() as u32, sha256: digest });
+        assert_eq!(status(&d.receive(7, &begin)).0, Status::Disarmed);
     }
 }

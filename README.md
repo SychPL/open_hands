@@ -20,11 +20,12 @@ ESP32-S3-DevKitC-1 (or another S3 board with native USB, e.g. ESP32-S3-Zero). Co
 
 - **Emergency stop:** a short press of `BOOT` stops the action, releases everything and disarms the device. To arm it again, hold `BOOT` for 2 s. The agent cannot do this for you.
 - The hardware cut-off is pulling the USB cable.
-- Status LED (firmware 0.3.2+): green = armed with a host connected, yellow = armed, no host, red = disarmed, red blinking = fault (a release failed; hold `BOOT` 2 s), blue flash = an action, purple flash = the watchdog or max hold released everything. The release firmware drives the LED pins of ESP32-S3-DevKitC-1 v1.0 and v1.1 and ESP32-S3-Zero; for another board set `OPEN_HANDS_LED_GPIOS` in Kconfig.
+- Status LED (firmware 0.4.0+): green = armed with a host connected, yellow = armed, no host, red = disarmed, red blinking = fault (a release failed; hold `BOOT` 2 s), blue flash = an action, purple flash = the watchdog or max hold released everything, blinking white = a firmware update waits for you (press `BOOT` twice quickly to install it, once to cancel). The release firmware drives the LED pins of ESP32-S3-DevKitC-1 v1.0 and v1.1 and ESP32-S3-Zero; for another board set `OPEN_HANDS_LED_GPIOS` in Kconfig.
 
 ## Installation
 
 1. **Firmware.** In the browser at [sychpl.github.io/open_hands](https://sychpl.github.io/open_hands/) (Chrome or Edge), or from the release bundle with `esptool` using the line in `firmware\flash.txt`. When open_hands already runs on the board, enter download mode: hold `BOOT`, press `RESET`, release `BOOT`, and use the port that appears (303A:1001). From source: `firmware\build.ps1 [-Port COMx -Flash]`.
+   **Updates** (firmware 0.4.0 and newer): `oh update-firmware` sends the firmware of its own release to the board over the same USB cable; then press `BOOT` twice quickly to install it (once cancels). The board restarts into it, the host checks it and commits it; if the new firmware does not work, pressing `RESET` returns to the previous one. Boards with older firmware need one more flash in download mode or from the browser.
 2. **Host and MCP clients.** `oh install` copies the program to `%LOCALAPPDATA%\open_hands\bin\` and registers it as the `open_hands` server in the clients it finds: Claude Code (user scope, through `claude mcp`), Claude Desktop, Cursor and Codex CLI. `--dry-run` shows what would change; restart the clients afterwards. `oh uninstall` removes only the entries that point at that file. `oh ports` shows the board's port and `oh status` the device state.
 3. **By hand**, if you prefer not to use the installer. Claude Code: `claude mcp add -s user open_hands -- "%LOCALAPPDATA%\open_hands\bin\oh.exe" mcp`. Claude Desktop (`claude_desktop_config.json`):
 
@@ -85,6 +86,7 @@ oh status                   state (through the leader or as a temporary leader)
 oh release [--force]        release everything; --force also ends another client's lease
 oh calibrate                measure the mapping (moves the cursor)
 oh selftest [--long|--boot] firmware test; only when no MCP server holds the board
+oh update-firmware [path]   update the board over USB (firmware 0.4.0+); BOOT twice to confirm
 oh install [--dry-run]      install to %LOCALAPPDATA%\open_hands\bin and register in MCP clients
 oh uninstall [--dry-run]    remove the open_hands entries from the clients (the file stays)
 ```

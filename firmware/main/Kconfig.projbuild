@@ -19,6 +19,13 @@ menu "open_hands"
             ESP32-S3-DevKitC-1 v1.0 (GPIO48), v1.1 (GPIO38) and ESP32-S3-Zero (GPIO21).
             For your own board, list only its LED pin. Colours: SPEC 5.5.
 
+    config OPEN_HANDS_TEST_REJECT_KEYS
+        bool "TEST ONLY: refuse KEYS (an image that fails the post-update check)"
+        default n
+        help
+            For the OTA rollback test (SPEC 16 M12): the host's check after an update
+            fails, it does not send OTA_COMMIT, and a reset returns to the previous image.
+
     config OPEN_HANDS_MAX_HOLD_MS
         int "Max hold: release inputs held longer than this (ms)"
         default 30000

@@ -40,12 +40,16 @@ fn main() -> ExitCode {
         Some("mcp") => mcp::run(port),
         Some("ports") => ports(),
         Some(c @ ("status" | "release" | "calibrate")) => mcp::cli(port, c, flag("--force")),
+        Some("update-firmware") => match firmware_path(args.get(1).filter(|a| !a.starts_with("--"))) {
+            Ok(p) => mcp::update_firmware(port, p),
+            Err(e) => Err(Error::Io(e)),
+        },
         Some(c @ ("install" | "uninstall")) => install::run(c == "uninstall", flag("--dry-run")),
         Some("selftest") if flag("--boot") => exclusive(port).and_then(|mut d| boot_test(&mut d)),
         Some("selftest") => exclusive(port).and_then(|mut d| selftest(&mut d, flag("--long"))),
         _ => {
             eprintln!(
-                "usage: oh <--version | mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
+                "usage: oh <--version | mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | update-firmware [path] | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
             );
             return ExitCode::from(2);
         }
@@ -61,6 +65,22 @@ fn main() -> ExitCode {
 }
 
 /// The device for the self-tests, which send raw frames: only while no leader owns it.
+/// The image for `update-firmware`: a .bin, a folder with firmware\open_hands.bin or
+/// open_hands.bin, or by default the firmware folder next to this program (the release bundle;
+/// `oh install` copies it next to the installed binary).
+fn firmware_path(arg: Option<&String>) -> Result<std::path::PathBuf, String> {
+    let base = match arg {
+        Some(a) => std::path::PathBuf::from(a),
+        None => std::env::current_exe().map_err(|e| e.to_string())?.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+    };
+    let candidates = if base.is_file() { vec![base.clone()] } else { vec![base.join("firmware").join("open_hands.bin"), base.join("open_hands.bin")] };
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .ok_or_else(|| format!("no firmware image at {} (give the path to open_hands.bin)", base.display()))
+}
+
 fn exclusive(port: Option<String>) -> Result<Device, Error> {
     let lock = leader::try_lock()
         .ok_or_else(|| Error::Io("an open_hands MCP server is the leader and owns the device; close its host first".into()))?;

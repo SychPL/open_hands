@@ -44,6 +44,13 @@ impl SimPort {
     pub fn clear(&self) {
         self.0.lock().unwrap().log.clear();
     }
+
+    /// Runs a firmware test hook (e.g. a BOOT gesture) and sends the frames it produces.
+    pub fn firmware(&self, f: impl FnOnce(&mut Firmware) -> Vec<Frame>) {
+        let mut s = self.0.lock().unwrap();
+        let out = f(&mut s.fw);
+        s.emit(out);
+    }
 }
 
 impl Shared {

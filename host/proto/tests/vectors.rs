@@ -82,6 +82,12 @@ fn build() -> Vectors {
         ("type_1", Command::Type { per_key_ms: 2, pairs: vec![(0, 4)] }),
         ("type_48", Command::Type { per_key_ms: 200, pairs: (0..48).map(|i| (i as u8 & 0x42, 4 + i as u8)).collect() }),
         ("consumer", Command::Consumer { usage: 0x3FF, count: 50, hold_ms: 2000 }),
+        ("ota_begin", Command::OtaBegin { size: 264_368, sha256: std::array::from_fn(|i| i as u8) }),
+        ("ota_data_1", Command::OtaData { offset: 0, data: vec![0xE9] }),
+        ("ota_data_240", Command::OtaData { offset: 0x0001_0000, data: (0..240).map(|i| i as u8).collect() }),
+        ("ota_end", Command::OtaEnd),
+        ("ota_commit", Command::OtaCommit { digest: std::array::from_fn(|i| 0xFF - i as u8) }),
+        ("ota_abort", Command::OtaAbort),
     ];
     let requests = cmds
         .into_iter()
@@ -108,7 +114,7 @@ fn build() -> Vectors {
     invalid.push(("bad_cobs".into(), vec![0x05, 0x11, 0x00], "drop:BadCobs".into()));
     invalid.push(("too_long".into(), [vec![0x55u8; 261], vec![0]].concat(), "drop:TooLong".into()));
     let bad_args: &[(&str, u8, &[u8], Status)] = &[
-        ("unknown_cmd", 0x30, &[], Status::UnknownCmd),
+        ("unknown_cmd", 0x40, &[], Status::UnknownCmd),
         ("ping_with_payload", code::PING, &[0], Status::BadArgs),
         ("move_abs_x_32768", code::MOVE_ABS, &[0x00, 0x80, 0, 0], Status::BadArgs),
         ("move_rel_dx_min", code::MOVE_REL, &[0x00, 0x80, 0, 0], Status::BadArgs),
@@ -132,6 +138,10 @@ fn build() -> Vectors {
         ("consumer_usage_0x400", code::CONSUMER, &[0, 4, 1, 30, 0], Status::BadArgs),
         ("consumer_count_51", code::CONSUMER, &[0xE2, 0, 51, 30, 0], Status::BadArgs),
         ("consumer_hold_2001", code::CONSUMER, &[0xE2, 0, 1, 0xD1, 0x07], Status::BadArgs),
+        ("ota_begin_size_0", code::OTA_BEGIN, &[0; 36], Status::BadArgs),
+        ("ota_begin_short", code::OTA_BEGIN, &[1, 0, 0, 0], Status::BadArgs),
+        ("ota_data_empty", code::OTA_DATA, &[0, 0, 0, 0], Status::BadArgs),
+        ("ota_end_with_payload", code::OTA_END, &[0], Status::BadArgs),
     ];
     for (name, c, p, st) in bad_args {
         let f = Frame::new(*c, s, 9, p.to_vec());
@@ -139,6 +149,8 @@ fn build() -> Vectors {
     }
     let type49: Vec<u8> = [12u8, 0, 49].into_iter().chain(std::iter::repeat_n(4, 98)).collect();
     invalid.push(("type_n_49".into(), Frame::new(code::TYPE, s, 9, type49).to_wire().unwrap(), "status:0x13".into()));
+    let ota241 = vec![0u8; 4 + 241];
+    invalid.push(("ota_data_241".into(), Frame::new(code::OTA_DATA, s, 9, ota241).to_wire().unwrap(), "status:0x13".into()));
 
     let hello = HelloInfo {
         proto: 2, fw: [0, 1, 0], caps: CAPS_V1, mac: [0x10, 0xB4, 0x1D, 0xCD, 0x73, 0xBC], max_payload: 248,
@@ -167,6 +179,7 @@ fn build() -> Vectors {
         ("evt_usb".into(), Event::Usb { mounted: true, suspended: true }.to_frame(s)),
         ("evt_kbd_leds".into(), Event::KbdLeds { leds: 0x02 }.to_frame(s)),
         ("evt_fault".into(), Event::Fault { code: 1 }.to_frame(s)),
+        ("evt_ota".into(), Event::Ota { result: 1 }.to_frame(s)),
     ];
     Vectors { crc, cobs, requests, invalid, outbound }
 }

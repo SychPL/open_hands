@@ -217,3 +217,96 @@ fn paste_is_off_unless_enabled() {
     assert_eq!(r["error"], "paste_disabled");
     assert!(port.sent().is_empty());
 }
+
+/// A file with a valid ESP-IDF app image layout: 0xE9, the version at 0x30, the SHA-256 of the
+/// rest in the last 32 bytes.
+fn test_image(version: &str, len: usize) -> (std::path::PathBuf, [u8; 32]) {
+    let mut img = vec![0u8; len];
+    img[0] = 0xE9;
+    img[0x30..0x30 + version.len()].copy_from_slice(version.as_bytes());
+    let digest = crate::audit::sha256(&img[..len - 32]).unwrap();
+    img[len - 32..].copy_from_slice(&digest);
+    static N: AtomicUsize = AtomicUsize::new(0); // tests run in parallel: one file each
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("open_hands-test-{version}-{}-{n}.bin", std::process::id()));
+    std::fs::write(&path, &img).unwrap();
+    (path, digest)
+}
+
+#[test]
+fn image_info_checks_the_digest() {
+    let (path, digest) = test_image("0.4.1", 600);
+    let mut img = std::fs::read(&path).unwrap();
+    assert_eq!(image_info(&img), Ok(("0.4.1".to_string(), digest)));
+    img[100] ^= 1;
+    assert!(image_info(&img).unwrap_err().contains("damaged"));
+    img[0] = 0;
+    assert!(image_info(&img).is_err());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn firmware_update_sends_the_image_and_blocks_input_until_the_board_decides() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 2);
+    call(&esp, 2, "esp_control", json!({"operation": "end", "control_id": c})).unwrap();
+    let (path, digest) = test_image("0.4.1", 1000);
+    port.clear();
+    let r = call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap();
+    assert_eq!((r["from"].as_str(), r["to"].as_str()), (Some("0.4.0"), Some("0.4.1")));
+    let sent = port.sent();
+    assert_eq!(sent.first(), Some(&Command::OtaBegin { size: 1000, sha256: digest }));
+    assert_eq!(sent.iter().filter(|c| matches!(c, Command::OtaData { .. })).count(), 5); // 1000 B in 240 B chunks
+    assert_eq!(sent.last(), Some(&Command::OtaEnd));
+    // agents wait while the board waits for the gesture
+    let c = begin(&esp, 2);
+    let e = call(&esp, 2, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap_err();
+    assert_eq!(e["error"], "firmware_updating");
+    // a single press of BOOT cancels: the outcome comes back to the CLI
+    port.firmware(|fw| fw.ota_single_press());
+    let r = call(&esp, 7, "cli_update_wait", json!({})).unwrap();
+    assert_eq!(r["updated"], false);
+    assert!(esp.st.lock().unwrap().update.is_none());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn firmware_update_needs_a_board_that_can_update_itself() {
+    let (esp, port) = esp_with(|fw| fw.caps = open_hands_proto::cmd::CAPS_V1 | CAPS_CONSUMER);
+    let (path, _) = test_image("0.4.1", 600);
+    let e = call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap_err();
+    assert_eq!(e["error"], "firmware_incompatible");
+    assert!(!port.sent().iter().any(|c| matches!(c, Command::OtaBegin { .. })));
+    assert!(esp.st.lock().unwrap().update.is_none(), "input tools work again");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn firmware_update_wait_ends_when_its_cli_call_is_cancelled() {
+    let (esp, port) = esp();
+    let (path, _) = test_image("0.4.1", 600);
+    call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap();
+    port.clear();
+    let ctl = Ctl::new();
+    let h = spawn(&esp, 7, "cli_update_wait", json!({}), ctl.clone());
+    std::thread::sleep(Duration::from_millis(300));
+    ctl.set("disconnected"); // what EOF on the pipe does to a running call
+    let (r, took) = h.join().unwrap();
+    assert_eq!(r.unwrap_err()["outcome"], "aborted");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(port.sent().contains(&Command::OtaAbort));
+    assert!(esp.st.lock().unwrap().update.is_none());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn firmware_update_ends_when_its_cli_connection_does() {
+    let (esp, port) = esp();
+    let (path, _) = test_image("0.4.1", 600);
+    call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap();
+    port.clear();
+    esp.disconnect(7);
+    assert_eq!(port.sent(), vec![Command::OtaAbort]);
+    assert!(esp.st.lock().unwrap().update.is_none());
+    let _ = std::fs::remove_file(path);
+}

@@ -245,6 +245,31 @@ pub fn cli(port: Option<String>, cmd: &str, force: bool) -> Result<bool, DevErro
     })
 }
 
+/// CLI `update-firmware [path]` (SPEC 16 M12): through the leader like `release`.
+pub fn update_firmware(port: Option<String>, path: std::path::PathBuf) -> Result<bool, DevError> {
+    win::set_dpi_aware();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| DevError::Io(e.to_string()))?;
+    rt.block_on(async {
+        let b = elect(port).await.map_err(|v| DevError::Io(v.to_string()))?;
+        eprintln!("oh: sending {} to the board...", path.display());
+        let r = call(&b, "cli_update_firmware", json!({"path": path}), None).await;
+        let r = match r {
+            Ok(v) => {
+                eprintln!(
+                    "oh: firmware {} -> {} is on the board. Press BOOT twice quickly within 60 s to install it (once = cancel).",
+                    v["from"].as_str().unwrap_or("?"),
+                    v["to"].as_str().unwrap_or("?")
+                );
+                call(&b, "cli_update_wait", json!({}), None).await
+            }
+            Err(e) => Err(e),
+        };
+        let ok = r.as_ref().is_ok_and(|v| v["updated"] == true);
+        println!("{}", serde_json::to_string_pretty(&r.unwrap_or_else(|e| e)).unwrap_or_default());
+        Ok(ok)
+    })
+}
+
 impl ServerHandler for Front {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

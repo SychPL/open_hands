@@ -294,6 +294,34 @@ fn copy_binary(dry: bool) -> Outcome {
     }
 }
 
+/// The release bundle's firmware folder goes next to the installed binary, so `oh
+/// update-firmware` always has the image of its own version (SPEC 16 M12).
+fn copy_firmware(dry: bool, exe: &Path) -> Outcome {
+    let Some(src) = std::env::current_exe().ok().and_then(|me| me.parent().map(|p| p.join("firmware"))) else { return Outcome::NotFound };
+    let dst = exe.with_file_name("firmware");
+    if !src.join("open_hands.bin").is_file() || std::fs::canonicalize(&src).ok() == std::fs::canonicalize(&dst).ok() {
+        return Outcome::NotFound;
+    }
+    if dry {
+        return if dst.exists() { Outcome::Updated } else { Outcome::Added };
+    }
+    let had = dst.exists();
+    let run = || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dst)?;
+        for e in std::fs::read_dir(&src)? {
+            let e = e?;
+            if e.file_type()?.is_file() {
+                std::fs::copy(e.path(), dst.join(e.file_name()))?;
+            }
+        }
+        Ok(())
+    };
+    match run() {
+        Ok(()) => if had { Outcome::Updated } else { Outcome::Added },
+        Err(e) => Outcome::Failed(e.to_string()),
+    }
+}
+
 pub fn run(uninstall: bool, dry: bool) -> Result<bool, crate::device::Error> {
     let exe = target();
     let install = !uninstall;
@@ -307,6 +335,9 @@ pub fn run(uninstall: bool, dry: bool) -> Result<bool, crate::device::Error> {
             rows.push(("clients".into(), Outcome::Manual("not registered because the binary could not be installed".into())));
             return Ok(report(&rows, dry, install, &exe));
         }
+    }
+    if install {
+        rows.push((format!("firmware {}", exe.with_file_name("firmware").display()), copy_firmware(dry, &exe)));
     }
     rows.push(("Claude Code (user scope)".into(), claude_code(install, dry, &exe)));
     let desktop = claude_desktop_files();

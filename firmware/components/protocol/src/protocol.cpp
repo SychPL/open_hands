@@ -146,9 +146,15 @@ struct Reader {
         return v;
     }
     int16_t i16() { return static_cast<int16_t>(u16()); }
+    uint32_t u32() {
+        const uint32_t v = rd16(p + i) | (static_cast<uint32_t>(rd16(p + i + 2)) << 16);
+        i += 4;
+        return v;
+    }
 };
 
-// Exact payload length of fixed-size requests; -1 for an unknown code. TYPE: minimum 3.
+// Exact payload length of fixed-size requests; -1 for an unknown code. TYPE: minimum 3,
+// OTA_DATA: minimum 5.
 int payload_len(uint8_t c) {
     switch (c) {
         case code::kHello: return 5;
@@ -166,6 +172,11 @@ int payload_len(uint8_t c) {
         case code::kTap: return 4;
         case code::kType: return 3;
         case code::kConsumer: return 5;
+        case code::kOtaBegin: return 36;
+        case code::kOtaData: return 5;
+        case code::kOtaCommit: return 32;
+        case code::kOtaEnd:
+        case code::kOtaAbort: return 0;
         default: return -1;
     }
 }
@@ -183,6 +194,8 @@ Status parse_command(uint8_t c, const uint8_t* p, size_t len, Command* out) {
     if (want < 0) return Status::kUnknownCmd;
     if (c == code::kType) {
         if (len < 3 || len != 3 + 2u * p[2]) return Status::kBadArgs;
+    } else if (c == code::kOtaData) {
+        if (len < 5 || len > 4 + kOtaChunkMax) return Status::kBadArgs;
     } else if (len != static_cast<size_t>(want)) {
         return Status::kBadArgs;
     }
@@ -281,6 +294,19 @@ Status parse_command(uint8_t c, const uint8_t* p, size_t len, Command* out) {
             ok = in(k.usage, 1, kConsumerMax) && in(k.count, 1, 50) && in(k.hold_ms, 1, 2000);
             break;
         }
+        case code::kOtaBegin:
+            cmd.u.ota_begin.size = r.u32();
+            memcpy(cmd.u.ota_begin.sha256, p + 4, 32);
+            ok = cmd.u.ota_begin.size >= 1;
+            break;
+        case code::kOtaData:
+            cmd.u.ota_data.offset = r.u32();
+            cmd.u.ota_data.n = static_cast<uint8_t>(len - 4);
+            memcpy(cmd.u.ota_data.data, p + 4, len - 4);
+            break;
+        case code::kOtaCommit: memcpy(cmd.u.ota_commit.digest, p, 32); break;
+        case code::kOtaEnd:
+        case code::kOtaAbort: break;
         default: return Status::kUnknownCmd;
     }
     if (!ok) return Status::kBadArgs;
@@ -307,6 +333,11 @@ uint32_t estimated_ms(const Command& c) {
         case code::kTap: return c.u.tap.hold_ms;
         case code::kType: return static_cast<uint32_t>(c.u.type.n) * c.u.type.per_key_ms;
         case code::kConsumer: return static_cast<uint32_t>(c.u.consumer.count) * 2 * c.u.consumer.hold_ms;
+        case code::kOtaBegin:
+        case code::kOtaData:
+        case code::kOtaCommit:
+        case code::kOtaAbort: return 500;  // flash work (a sector erase within a chunk)
+        case code::kOtaEnd: return 1000;    // the image check
         default: return 0;
     }
 }
@@ -371,6 +402,19 @@ size_t describe(const Command& c, char* buf, size_t cap) {
         case code::kConsumer:
             o.add("consumer usage=%u count=%u hold=%u", u.consumer.usage, u.consumer.count, u.consumer.hold_ms);
             break;
+        case code::kOtaBegin:
+            o.add("ota_begin size=%lu digest=", static_cast<unsigned long>(u.ota_begin.size));
+            for (uint8_t b : u.ota_begin.sha256) o.add("%02x", b);
+            break;
+        case code::kOtaData:
+            o.add("ota_data offset=%lu n=%u", static_cast<unsigned long>(u.ota_data.offset), u.ota_data.n);
+            break;
+        case code::kOtaEnd: o.add("ota_end"); break;
+        case code::kOtaCommit:
+            o.add("ota_commit digest=");
+            for (uint8_t b : u.ota_commit.digest) o.add("%02x", b);
+            break;
+        case code::kOtaAbort: o.add("ota_abort"); break;
         default: o.add("unknown code=%u", c.code); break;
     }
     return o.len;

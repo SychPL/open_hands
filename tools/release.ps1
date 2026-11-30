@@ -40,6 +40,8 @@ foreach ($p in $args_.flash_files.PSObject.Properties | Sort-Object { [Convert]:
   $parts += [ordered]@{ path = $name; offset = [Convert]::ToInt32($p.Name, 16) }
   $flash += "$($p.Name) $name"
 }
+# OTA needs otadata in the first flash (SPEC 16 M12): without it the board would not boot ota_0
+if (-not ($parts | Where-Object { $_.path -eq 'ota_data_initial.bin' -and $_.offset -eq 0xD000 })) { throw 'ota_data_initial.bin at 0xd000 missing from flasher_args.json' }
 $manifest = [ordered]@{
   name = 'open_hands'
   version = $fwVersion

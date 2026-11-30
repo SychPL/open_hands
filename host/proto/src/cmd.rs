@@ -18,6 +18,11 @@ pub mod code {
     pub const TAP: u8 = 0x21;
     pub const TYPE: u8 = 0x22;
     pub const CONSUMER: u8 = 0x23;
+    pub const OTA_BEGIN: u8 = 0x30;
+    pub const OTA_DATA: u8 = 0x31;
+    pub const OTA_END: u8 = 0x32;
+    pub const OTA_COMMIT: u8 = 0x33;
+    pub const OTA_ABORT: u8 = 0x34;
 
     pub const REPLY: u8 = 0x80;
 
@@ -27,6 +32,7 @@ pub mod code {
     pub const EVT_USB: u8 = 0xE3;
     pub const EVT_KBD_LEDS: u8 = 0xE4;
     pub const EVT_FAULT: u8 = 0xE5;
+    pub const EVT_OTA: u8 = 0xE6;
 }
 
 /// Protocol version in HELLO (equals the frame `ver` byte).
@@ -37,6 +43,10 @@ pub const CAPS_V1: u32 = 0b11_0111;
 pub const CAPS_CONSUMER: u32 = 1 << 3;
 /// Highest Consumer Control usage the report descriptor declares.
 pub const CONSUMER_MAX: u16 = 0x3FF;
+/// `caps` bit 8: firmware update over USB, OTA_BEGIN..OTA_ABORT (firmware 0.4.0+, SPEC 16 M12).
+pub const CAPS_OTA: u32 = 1 << 8;
+/// Largest OTA_DATA chunk: offset u32 + data fits the 248-byte payload.
+pub const OTA_CHUNK_MAX: usize = 240;
 pub const TYPE_MAX_PAIRS: usize = 48;
 pub const HID_MAX: u16 = 32767;
 
@@ -54,6 +64,7 @@ pub enum Status {
     StaleSession = 0x18,
     SeqReuse = 0x19,
     Fault = 0x1A,
+    OtaFailed = 0x1B,
 }
 
 impl Status {
@@ -71,6 +82,7 @@ impl Status {
             0x18 => StaleSession,
             0x19 => SeqReuse,
             0x1A => Fault,
+            0x1B => OtaFailed,
             _ => return None,
         })
     }
@@ -104,6 +116,11 @@ pub enum Command {
     Tap { mods: u8, key: u8, hold_ms: u16 },
     Type { per_key_ms: u16, pairs: Vec<(u8, u8)> },
     Consumer { usage: u16, count: u8, hold_ms: u16 },
+    OtaBegin { size: u32, sha256: [u8; 32] },
+    OtaData { offset: u32, data: Vec<u8> },
+    OtaEnd,
+    OtaCommit { digest: [u8; 32] },
+    OtaAbort,
 }
 
 struct Reader<'a> {
@@ -128,6 +145,11 @@ impl Reader<'_> {
     fn i16(&mut self) -> i16 {
         self.u16() as i16
     }
+    fn u32(&mut self) -> u32 {
+        let v = u32::from_le_bytes(self.p[self.i..self.i + 4].try_into().unwrap());
+        self.i += 4;
+        v
+    }
 }
 
 fn check(ok: bool) -> Result<(), Status> {
@@ -138,7 +160,7 @@ fn check(ok: bool) -> Result<(), Status> {
     }
 }
 
-/// Exact request payload length for fixed-size commands; TYPE is 3 + 2n.
+/// Exact request payload length for fixed-size commands; TYPE is 3 + 2n, OTA_DATA 5..=244.
 pub fn payload_len(cmd: u8) -> Option<usize> {
     Some(match cmd {
         code::HELLO => 5,
@@ -152,6 +174,10 @@ pub fn payload_len(cmd: u8) -> Option<usize> {
         code::TAP => 4,
         code::TYPE => 3, // minimum; checked against n in parse
         code::CONSUMER => 5,
+        code::OTA_BEGIN => 36,
+        code::OTA_DATA => 5, // minimum; up to 4 + OTA_CHUNK_MAX
+        code::OTA_COMMIT => 32,
+        code::OTA_END | code::OTA_ABORT => 0,
         _ => return None,
     })
 }
@@ -179,6 +205,11 @@ impl Command {
             Tap { .. } => code::TAP,
             Type { .. } => code::TYPE,
             Consumer { .. } => code::CONSUMER,
+            OtaBegin { .. } => code::OTA_BEGIN,
+            OtaData { .. } => code::OTA_DATA,
+            OtaEnd => code::OTA_END,
+            OtaCommit { .. } => code::OTA_COMMIT,
+            OtaAbort => code::OTA_ABORT,
         }
     }
 
@@ -192,6 +223,8 @@ impl Command {
         let want = payload_len(cmd).ok_or(Status::UnknownCmd)?;
         if cmd == code::TYPE {
             check(p.len() >= 3 && p.len() == 3 + 2 * p[2] as usize)?;
+        } else if cmd == code::OTA_DATA {
+            check((5..=4 + OTA_CHUNK_MAX).contains(&p.len()))?;
         } else {
             check(p.len() == want)?;
         }
@@ -264,6 +297,15 @@ impl Command {
                 check((1..=CONSUMER_MAX).contains(&usage) && (1..=50).contains(&count) && (1..=2000).contains(&hold_ms))?;
                 Command::Consumer { usage, count, hold_ms }
             }
+            code::OTA_BEGIN => {
+                let size = r.u32();
+                check(size >= 1)?;
+                Command::OtaBegin { size, sha256: p[4..36].try_into().unwrap() }
+            }
+            code::OTA_DATA => Command::OtaData { offset: r.u32(), data: p[4..].to_vec() },
+            code::OTA_END => Command::OtaEnd,
+            code::OTA_COMMIT => Command::OtaCommit { digest: p.try_into().unwrap() },
+            code::OTA_ABORT => Command::OtaAbort,
             _ => return Err(Status::UnknownCmd),
         };
         Ok(c)
@@ -324,6 +366,16 @@ impl Command {
                 b.push(*count);
                 w16(&mut b, *hold_ms);
             }
+            OtaBegin { size, sha256 } => {
+                b.extend_from_slice(&size.to_le_bytes());
+                b.extend_from_slice(sha256);
+            }
+            OtaData { offset, data } => {
+                b.extend_from_slice(&offset.to_le_bytes());
+                b.extend_from_slice(data);
+            }
+            OtaCommit { digest } => b.extend_from_slice(digest),
+            OtaEnd | OtaAbort => {}
         }
         b
     }
@@ -347,6 +399,9 @@ impl Command {
             Tap { hold_ms, .. } => *hold_ms as u32,
             Type { per_key_ms, pairs } => pairs.len() as u32 * *per_key_ms as u32,
             Consumer { count, hold_ms, .. } => *count as u32 * 2 * *hold_ms as u32,
+            // flash work: a sector erase within a chunk, the image check in OTA_END (SPEC 16 M12)
+            OtaBegin { .. } | OtaData { .. } | OtaCommit { .. } | OtaAbort => 500,
+            OtaEnd => 1000,
             Hello { .. } | Ping | GetStatus | Abort | ReleaseAll => 0,
         }
     }
@@ -384,8 +439,17 @@ impl Command {
                 pairs.iter().map(|(m, k)| format!("{m}:{k}")).collect::<Vec<_>>().join(",")
             ),
             Consumer { usage, count, hold_ms } => format!("consumer usage={usage} count={count} hold={hold_ms}"),
+            OtaBegin { size, sha256 } => format!("ota_begin size={size} digest={}", hex(sha256)),
+            OtaData { offset, data } => format!("ota_data offset={offset} n={}", data.len()),
+            OtaEnd => "ota_end".into(),
+            OtaCommit { digest } => format!("ota_commit digest={}", hex(digest)),
+            OtaAbort => "ota_abort".into(),
         }
     }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// Reply payload: `status u8, flags u8 (b0 DUPLICATE)` + command data (SPEC 6.2).
@@ -533,6 +597,9 @@ pub enum Event {
     Usb { mounted: bool, suspended: bool },
     KbdLeds { leds: u8 },
     Fault { code: u8 },
+    /// 0: the update was dropped (cancelled, timed out, interrupted); 1: confirmed, restarting;
+    /// 2: confirmed but the boot partition could not be set, dropped (SPEC 16 M12)
+    Ota { result: u8 },
 }
 
 impl Event {
@@ -544,6 +611,7 @@ impl Event {
             Event::Usb { .. } => code::EVT_USB,
             Event::KbdLeds { .. } => code::EVT_KBD_LEDS,
             Event::Fault { .. } => code::EVT_FAULT,
+            Event::Ota { .. } => code::EVT_OTA,
         }
     }
 
@@ -556,6 +624,7 @@ impl Event {
             Event::Usb { mounted, suspended } => vec![mounted as u8, suspended as u8],
             Event::KbdLeds { leds } => vec![leds],
             Event::Fault { code } => vec![code],
+            Event::Ota { result } => vec![result],
         }
     }
 
@@ -592,6 +661,10 @@ impl Event {
                 len_ok(1)?;
                 Event::Fault { code: p[0] }
             }
+            code::EVT_OTA => {
+                len_ok(1)?;
+                Event::Ota { result: p[0] }
+            }
             _ => return None,
         })
     }
@@ -618,6 +691,12 @@ mod tests {
             Command::Tap { mods: 0x01, key: 0x06, hold_ms: 30 },
             Command::Type { per_key_ms: 12, pairs: vec![(0, 4), (2, 4), (0x40, 0x1E)] },
             Command::Consumer { usage: 0xE2, count: 2, hold_ms: 30 },
+            Command::OtaBegin { size: 264_368, sha256: [0xAB; 32] },
+            Command::OtaData { offset: 240, data: vec![0xE9; OTA_CHUNK_MAX] },
+            Command::OtaData { offset: 0, data: vec![1] },
+            Command::OtaEnd,
+            Command::OtaCommit { digest: [0x5A; 32] },
+            Command::OtaAbort,
         ]
     }
 
@@ -625,7 +704,7 @@ mod tests {
     fn roundtrip_all_commands() {
         for c in all_valid() {
             assert_eq!(Command::parse(c.code(), &c.payload()), Ok(c.clone()), "{}", c.describe());
-            if c.code() != code::TYPE {
+            if c.code() != code::TYPE && c.code() != code::OTA_DATA {
                 assert_eq!(Some(c.payload().len()), payload_len(c.code()));
             }
         }
@@ -635,7 +714,7 @@ mod tests {
     fn rejects() {
         use Status::*;
         let bad: &[(u8, &[u8], Status)] = &[
-            (0x30, &[], UnknownCmd),
+            (0x40, &[], UnknownCmd),
             (code::PING, &[0], BadArgs),
             (code::MOVE_ABS, &[0, 0x80, 0, 0], BadArgs),     // x = 32768
             (code::MOVE_REL, &[0, 0x80, 0, 0], BadArgs),     // dx = -32768
@@ -654,6 +733,9 @@ mod tests {
             (code::CONSUMER, &[0xE2, 0, 51, 30, 0], BadArgs), // count 51
             (code::CONSUMER, &[0xE2, 0, 1, 0, 0], BadArgs),  // hold 0
             (code::CONSUMER, &[0xE2, 0, 1, 30], BadArgs),    // short
+            (code::OTA_DATA, &[0, 0, 0, 0], BadArgs),        // no data
+            (code::OTA_BEGIN, &[0; 36], BadArgs),            // size 0
+            (code::OTA_END, &[0], BadArgs),
         ];
         for (c, p, want) in bad {
             assert_eq!(Command::parse(*c, p), Err(*want), "cmd {c:#x} {p:?}");
@@ -664,6 +746,7 @@ mod tests {
         assert!(Command::parse(code::HELLO, &[2, 2, 0xF4, 0x01, 0]).is_ok());
         let n49: Vec<u8> = [12u8, 0, 49].into_iter().chain(std::iter::repeat_n(4, 98)).collect();
         assert_eq!(Command::parse(code::TYPE, &n49), Err(BadArgs));
+        assert_eq!(Command::parse(code::OTA_DATA, &[0u8; 4 + OTA_CHUNK_MAX + 1]), Err(BadArgs));
     }
 
     #[test]
@@ -696,6 +779,7 @@ mod tests {
             Event::Usb { mounted: true, suspended: false },
             Event::KbdLeds { leds: 2 },
             Event::Fault { code: 1 },
+            Event::Ota { result: 1 },
         ] {
             assert_eq!(Event::from_frame(&e.to_frame(3)), Some(e));
         }

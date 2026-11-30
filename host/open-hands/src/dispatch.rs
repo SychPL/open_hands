@@ -8,7 +8,7 @@ use crate::device::{find_port, Device, Error as DevError};
 use crate::screen::{self, Axis, GRID};
 use crate::keymap;
 use crate::win::{self, Guard, Monitor, Rect};
-use open_hands_proto::cmd::{Command, Event, Reply, Status, StatusInfo, CAPS_CONSUMER, TYPE_MAX_PAIRS};
+use open_hands_proto::cmd::{Command, Event, Reply, Status, StatusInfo, CAPS_CONSUMER, CAPS_OTA, OTA_CHUNK_MAX, TYPE_MAX_PAIRS};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -110,6 +110,19 @@ fn fw(r: Reply) -> Result<Reply, Fail> {
         Status::Disarmed => Err(fail("disarmed", "the user pressed the stop button on the device", false)
             .hint("Do not retry. Ask the user; holding the BOOT button for 2 s re-arms the device.")),
         Status::UsbNotReady => Err(fail("usb_not_mounted", "the USB host has not mounted the device (or it is suspended)", true)),
+        Status::OtaFailed => {
+            let code = r.data.first().copied().unwrap_or(0);
+            let why = match code {
+                1 => "the board cannot start writing (an earlier update may still wait for its commit: reset the board)",
+                2 => "writing to flash failed",
+                3 => "the image arrived incomplete or with another digest",
+                4 => "the board rejected the image",
+                6 => "the running firmware is not a new image waiting for its commit",
+                7 => "the board runs another image than the one sent",
+                _ => "unknown error",
+            };
+            Err(fail("ota_failed", format!("firmware update: {why}"), false).with("code", code))
+        }
         s => Err(fail("device_error", format!("firmware status {s:?}"), false)),
     }
 }
@@ -214,6 +227,39 @@ struct State {
     saved: Vec<Calib>,
     /// (connection, request_id) -> receipt of an action that ran, kept RECEIPT_TTL (SPEC 8).
     receipts: HashMap<(Conn, String), (Instant, Result<Value, Value>)>,
+    /// A firmware update in progress (SPEC 16 M12): input tools get firmware_updating.
+    update: Option<Update>,
+}
+
+#[derive(Clone)]
+struct Update {
+    conn: Conn,
+    digest: [u8; 32],
+    version: String,
+    boot_id: u32,
+    /// OTA_END succeeded: the board waits for the gesture
+    sent: bool,
+}
+
+/// Version and digest of an ESP-IDF app image (SPEC 16 M12): byte 0 is 0xE9, the version is in
+/// esp_app_desc_t at 0x30, and the last 32 bytes are the SHA-256 of everything before them.
+pub fn image_info(img: &[u8]) -> Result<(String, [u8; 32]), String> {
+    if img.len() < 0x100 || img[0] != 0xE9 {
+        return Err("not an ESP32 app image (open_hands.bin)".into());
+    }
+    let version: String = img[0x30..0x50].iter().take_while(|&&b| b != 0).map(|&b| b as char).collect();
+    let (body, tail) = img.split_at(img.len() - 32);
+    let digest: [u8; 32] = tail.try_into().unwrap();
+    match crate::audit::sha256(body) {
+        Some(h) if h == digest => Ok((version, digest)),
+        Some(_) => Err("the image is damaged: its SHA-256 does not match the digest at its end".into()),
+        None => Err("cannot compute SHA-256".into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UpdateArgs {
+    path: String,
 }
 
 fn held_released(held: u8, reason: &str) -> Fail {
@@ -492,6 +538,10 @@ impl Esp {
     ) -> Result<Value, Fail> {
         if let Some(r) = self.replay(conn, who) {
             return r;
+        }
+        if self.st.lock().unwrap().update.is_some() {
+            return Err(fail("firmware_updating", "the board's firmware is being updated", true)
+                .hint("Wait about a minute and try again; the user confirms the update on the board."));
         }
         self.check_lease(conn, &who.control_id)?;
         let _one = self.act.lock().unwrap();
@@ -779,6 +829,8 @@ impl Esp {
             }),
             "esp_release_all" => self.release_all(conn),
             "cli_release_force" => self.force_release(conn),
+            "cli_update_firmware" => arg(args).and_then(|a: UpdateArgs| self.update_firmware(conn, a, ctl)),
+            "cli_update_wait" => self.update_wait(conn, ctl),
             _ => Err(fail("bad_args", format!("unknown tool {tool}"), false)),
         };
         r.map_err(|Fail(v)| v)
@@ -1169,6 +1221,14 @@ impl Esp {
     /// lease ends, its action is aborted and everything is released.
     /// Blocking: the release is done before the lease is free for anyone else.
     pub fn disconnect(&self, conn: Conn) {
+        // an update belongs to the CLI connection that started it: gone before the gesture -> dropped
+        let mine = self.st.lock().unwrap().update.as_ref().is_some_and(|u| u.conn == conn);
+        if mine {
+            if let Some(d) = self.dev.lock().unwrap().clone() {
+                let _ = d.call(&Command::OtaAbort);
+            }
+            self.st.lock().unwrap().update = None;
+        }
         {
             let mut st = self.st.lock().unwrap();
             st.receipts.retain(|(c, _), _| *c != conn);
@@ -1184,6 +1244,152 @@ impl Esp {
         let mut st = self.st.lock().unwrap();
         st.lease = None;
         st.held = 0;
+    }
+
+    /// CLI `update-firmware`, first half (SPEC 16 M12): the image goes to the board, which then
+    /// waits for the user's gesture. `update_wait` does the rest.
+    fn update_firmware(&self, conn: Conn, a: UpdateArgs, ctl: &Arc<Ctl>) -> Result<Value, Fail> {
+        let img = std::fs::read(&a.path).map_err(|e| fail("bad_args", format!("cannot read {}: {e}", a.path), false))?;
+        let (version, digest) = image_info(&img).map_err(|m| fail("bad_args", m, false))?;
+        {
+            let mut st = self.st.lock().unwrap();
+            if let Some(l) = st.lease.as_ref().filter(|l| l.last.elapsed() <= lease_idle()) {
+                return Err(fail("control_busy", "an agent holds the lease", true)
+                    .with("owner", l.json())
+                    .hint("Wait until it finishes, or run `oh release --force` first."));
+            }
+            if st.update.is_some() {
+                return Err(fail("firmware_updating", "another firmware update is in progress", true));
+            }
+            st.update = Some(Update { conn, digest, version: version.clone(), boot_id: 0, sent: false });
+        }
+        let r = (|| {
+            let _one = self.act.lock().unwrap(); // after a running action
+            let d = self.device()?;
+            let h = d.hello.clone().unwrap_or_default();
+            if h.caps & CAPS_OTA == 0 {
+                return Err(fail("firmware_incompatible", "this firmware cannot update itself over USB", false)
+                    .with("firmware", format!("{}.{}.{}", h.fw[0], h.fw[1], h.fw[2]))
+                    .hint("Flash firmware 0.4.0 or newer once in download mode (https://sychpl.github.io/open_hands/); later versions update with `oh update-firmware`."));
+            }
+            let from = format!("{}.{}.{}", h.fw[0], h.fw[1], h.fw[2]);
+            self.call(&d, &Command::OtaBegin { size: img.len() as u32, sha256: digest })?;
+            let local = std::io::IsTerminal::is_terminal(&std::io::stderr());
+            for (i, chunk) in img.chunks(OTA_CHUNK_MAX).enumerate() {
+                if let Some(why) = ctl.get() {
+                    return Err(aborted(why)); // the CLI went away or was cancelled
+                }
+                self.call(&d, &Command::OtaData { offset: (i * OTA_CHUNK_MAX) as u32, data: chunk.to_vec() })?;
+                if local && i % 128 == 0 {
+                    eprint!("\r  sent {} of {} KB", i * OTA_CHUNK_MAX / 1024, img.len() / 1024);
+                }
+            }
+            if local {
+                eprintln!("\r  sent {0} of {0} KB", img.len() / 1024);
+            }
+            match d.call(&Command::OtaEnd) {
+                Ok(r) if r.status == Status::Busy => {
+                    return Err(fail("boot_held", "the BOOT button was held when the transfer ended", true)
+                        .hint("Release BOOT and run `oh update-firmware` again."));
+                }
+                Ok(r) => {
+                    fw(r)?;
+                }
+                Err(e) => return Err(dev_fail(e)),
+            }
+            if let Some(u) = &mut self.st.lock().unwrap().update {
+                u.boot_id = h.boot_id;
+                u.sent = true;
+            }
+            Ok(json!({"from": from, "to": version, "bytes": img.len(), "waiting_for_confirmation_s": 60}))
+        })();
+        if r.is_err() {
+            if let Some(d) = self.dev.lock().unwrap().clone() {
+                let _ = d.call(&Command::OtaAbort);
+            }
+            self.st.lock().unwrap().update = None;
+        }
+        r
+    }
+
+    /// CLI `update-firmware`, second half: the outcome comes from the board, not from the event,
+    /// which can be lost in the USB restart (SPEC 16 M12).
+    fn update_wait(&self, conn: Conn, ctl: &Arc<Ctl>) -> Result<Value, Fail> {
+        let u = match self.st.lock().unwrap().update.clone() {
+            Some(u) if u.conn == conn && u.sent => u,
+            _ => return Err(fail("bad_args", "no firmware update waits for this connection", false)),
+        };
+        let r = self.finish_update(&u, ctl);
+        self.st.lock().unwrap().update = None;
+        r
+    }
+
+    fn finish_update(&self, u: &Update, ctl: &Arc<Ctl>) -> Result<Value, Fail> {
+        let d = self.device()?;
+        // in short slices: a CLI that goes away (EOF cancels its call) must not leave the board
+        // waiting for a gesture someone else could make
+        let end = Instant::now() + Duration::from_secs(65);
+        let mut ev = None;
+        while ev.is_none() && Instant::now() < end {
+            if let Some(why) = ctl.get() {
+                let _ = d.call(&Command::OtaAbort);
+                return Err(aborted(why));
+            }
+            ev = d.wait_event(Duration::from_millis(200), |e| matches!(e, Event::Ota { .. }));
+        }
+        match ev {
+            Some(Event::Ota { result: 0 }) => {
+                return Ok(json!({"updated": false, "reason": "cancelled on the board, or no gesture within 60 s"}));
+            }
+            Some(Event::Ota { result: 2 }) => {
+                return Err(fail("ota_failed", "the board could not switch to the new image; nothing changed", false));
+            }
+            _ => {} // confirmed, or the event was lost in the restart: ask the board
+        }
+        *self.dev.lock().unwrap() = None;
+        drop(d);
+        let end = Instant::now() + Duration::from_secs(20);
+        let d = loop {
+            std::thread::sleep(Duration::from_millis(500));
+            match self.device() {
+                Ok(d) if d.hello.as_ref().is_some_and(|h| h.boot_id != u.boot_id) => break d,
+                Ok(_) if ev.is_none() => {
+                    return Ok(json!({"updated": false, "reason": "the board did not restart: no gesture within 60 s"}));
+                }
+                Ok(_) | Err(_) if Instant::now() < end => {
+                    *self.dev.lock().unwrap() = None;
+                }
+                _ => {
+                    return Err(fail("device_not_found", "the board did not come back within 20 s after the update", true)
+                        .hint("Plug it in again. If it does not start, press RESET: it returns to the previous firmware."));
+                }
+            }
+        };
+        let h = d.hello.clone().unwrap_or_default();
+        let now = format!("{}.{}.{}", h.fw[0], h.fw[1], h.fw[2]);
+        // the check before the commit: replies to commands that send nothing anyone sees
+        let st = self.status_info(&d).ok().filter(|s| s.armed && s.usb & 1 == 1);
+        if st.is_none() {
+            return Err(fail("update_check_failed", format!("the new firmware {now} gave no valid STATUS"), false)
+                .hint("Press RESET on the board: it returns to the previous firmware."));
+        }
+        let check = [
+            Command::MoveRel { dx: 0, dy: 0 },
+            Command::Buttons { mask: 0 },
+            Command::Keys { mods: 0, keys: [0; 6] },
+        ];
+        for c in &check {
+            if let Err(Fail(e)) = self.call(&d, c) {
+                return Err(fail("update_check_failed", format!("the new firmware {now} failed its check ({})", c.describe()), false)
+                    .with("detail", e)
+                    .hint("Press RESET on the board: it returns to the previous firmware."));
+            }
+        }
+        let r = self.call(&d, &Command::OtaCommit { digest: u.digest })?;
+        if r.data.as_slice() != u.digest {
+            return Err(fail("ota_failed", "the board reports another image after the commit", false));
+        }
+        Ok(json!({"updated": true, "firmware": now, "expected": u.version}))
     }
 
     /// CLI `release --force` (SPEC 7.3): esp_release_all, and the lease ends whoever holds

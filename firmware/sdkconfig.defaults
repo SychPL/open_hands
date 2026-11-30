@@ -14,3 +14,7 @@ CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 # suspend/resume through esp_tinyusb events: every suspend/detach starts a new USB epoch
 CONFIG_TINYUSB_SUSPEND_CALLBACK=y
 CONFIG_TINYUSB_RESUME_CALLBACK=y
+# firmware update over USB with rollback (SPEC 16 M12)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

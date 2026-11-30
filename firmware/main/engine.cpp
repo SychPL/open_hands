@@ -30,6 +30,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "led.h"
+#include "ota.h"
 #include "usb_hid.h"
 
 namespace open_hands {
@@ -43,7 +44,7 @@ const char* TAG = "engine";
 
 enum AbortReason : uint8_t { kAbortCmd = 1, kBoot = 2, kWatchdog = 3, kMaxHold = 4, kUsb = 5, kNewSession = 6 };
 constexpr uint8_t kFaultNeutral = 1;
-constexpr uint8_t kFwVersion[3] = {0, 3, 2};
+constexpr uint8_t kFwVersion[3] = {0, 4, 0};
 
 struct Slot {
     bool used;
@@ -432,6 +433,7 @@ void reply_now(const Frame& f, Status st, const uint8_t* data = nullptr, size_t 
 }
 
 void handle_hello(const Frame& f, const Command& c) {
+    ota::abort();  // a new session drops a transfer or a waiting update (not a confirmed one)
     if (!cancel_and_wait(kNewSession)) {
         // inputs may still be held on the host: no new session until a neutral goes out
         ESP_LOGW(TAG, "HELLO: neutral not confirmed");
@@ -450,7 +452,7 @@ void handle_hello(const Frame& f, const Command& c) {
         S.last_rx = now_ms();
         h.proto = kVersion;
         memcpy(h.fw, kFwVersion, 3);
-        h.caps = kCapsV1 | kCapsConsumer;
+        h.caps = kCapsV1 | kCapsConsumer | kCapsOta;
         memcpy(h.mac, S.mac, 6);
         h.max_payload = kMaxPayload;
         h.armed = S.armed;
@@ -487,6 +489,8 @@ void handle_action(const Frame& f, const Command& c) {
             }
         } else if (s.used && s.running) {
             st = Status::kBusy;
+        } else if (ota::state() != ota::State::kIdle) {
+            st = Status::kBusy;  // a firmware update is in progress (SPEC 16 M12)
         } else if (!S.armed) {
             st = Status::kDisarmed;
         } else if (!usb::ready()) {
@@ -496,6 +500,9 @@ void handle_action(const Frame& f, const Command& c) {
             if (c.code == code::kClick) conflict = S.buttons & (1 << (c.u.click.button - 1));
             if (c.code == code::kDrag) conflict = S.buttons & (1 << (c.u.drag.button - 1));
             if (c.code == code::kTap || c.code == code::kType) conflict = kbd_held();
+#ifdef CONFIG_OPEN_HANDS_TEST_REJECT_KEYS
+            if (c.code == code::kKeys) conflict = true;  // test image: fails the post-update check
+#endif
             if (conflict) {
                 st = Status::kBadArgs;
             } else {
@@ -513,6 +520,43 @@ void handle_action(const Frame& f, const Command& c) {
         }
     }
     send_reply(f.kind, st, dup, data, len, f.session, f.seq);
+}
+
+// OTA_BEGIN..OTA_ABORT (SPEC 16 M12): immediate, outside the action slot.
+void handle_ota(const Frame& f, const Command& c, uint32_t now) {
+    ota::Result r{};
+    switch (c.code) {
+        case code::kOtaBegin: {
+            Status pre = Status::kOk;
+            {
+                Lock l;
+                if (!S.armed) pre = Status::kDisarmed;
+                else if ((S.slot.used && S.slot.running) || held_any()) pre = Status::kBusy;
+            }
+            r = pre == Status::kOk ? ota::begin(c.u.ota_begin.size, c.u.ota_begin.sha256, now) : ota::Result{pre, false, {}, 0};
+            break;
+        }
+        case code::kOtaData: r = ota::data(c.u.ota_data.offset, c.u.ota_data.data, c.u.ota_data.n, now); break;
+        case code::kOtaEnd: {
+            const bool held = gpio_get_level(static_cast<gpio_num_t>(CONFIG_OPEN_HANDS_BOOT_GPIO)) == 0;  // raw, no debounce
+            r = ota::end(f.session, f.seq, held, now);
+            break;
+        }
+        case code::kOtaCommit: r = ota::commit(f.session, f.seq, c.u.ota_commit.digest); break;
+        default: {
+            if (ota::abort()) {
+                PendingEvent e;
+                {
+                    Lock l;
+                    e = make_event(code::kEvtOta, 0);
+                }
+                send_event(e);
+            }
+            r = ota::Result{Status::kOk, false, {}, 0};
+            break;
+        }
+    }
+    send_reply(f.kind, r.status, r.duplicate, r.data, r.len, f.session, f.seq);
 }
 
 void handle_frame(const Frame& f) {
@@ -573,6 +617,11 @@ void handle_frame(const Frame& f) {
         case code::kAbort:
         case code::kReleaseAll:
             return reply_now(f, cancel_and_wait(kAbortCmd) ? Status::kOk : Status::kFault);
+        case code::kOtaBegin:
+        case code::kOtaData:
+        case code::kOtaEnd:
+        case code::kOtaCommit:
+        case code::kOtaAbort: return handle_ota(f, c, now);
         default: return handle_action(f, c);
     }
 }
@@ -603,6 +652,9 @@ void rx_task(void*) {
 // 300 ms after the watchdog or max hold fired. Dim: the LED sits next to the user.
 led::Rgb led_colour(uint32_t now, uint32_t purple_until, uint32_t blue_until) {
     constexpr uint8_t L = 24;
+    const ota::State o = ota::state();
+    if (o == ota::State::kAwait) return ota::blink_on(now) ? led::Rgb{L, L, L} : led::Rgb{0, 0, 0};
+    if (o == ota::State::kCommitted) return {L, L, L};
     if (static_cast<int32_t>(purple_until - now) > 0) return {L, 0, L};
     if (!S.armed) return (S.fault && (now / 250) % 2) ? led::Rgb{0, 0, 0} : led::Rgb{L, 0, 0};
     if (static_cast<int32_t>(blue_until - now) > 0) return {0, 0, L};
@@ -630,9 +682,12 @@ void safety_task(void*) {
         const int raw = gpio_get_level(boot);
         same = (raw == raw_prev) ? same + 1 : 0;
         raw_prev = raw;
+        bool press_edge = false, release_edge = false;
         if (same >= 3 && raw != stable) {
             stable = raw;
             pressed = (stable == 0);
+            press_edge = pressed;
+            release_edge = !pressed;
             if (pressed) {
                 press_start = now;
                 armed_by_hold = false;
@@ -650,9 +705,25 @@ void safety_task(void*) {
             evs[n_ev++] = make_event(code::kEvtKill, 1);
         }
 
+        // firmware update: the gesture, the timeouts, then the restart (SPEC 16 M12)
+        const int ota_r = ota::tick(now, pressed, press_edge, release_edge);
+        if (ota_r >= 0) {
+            Lock l;
+            if (ota_r == 1) {
+                g_neutral_req.store(true);  // release everything before the restart
+                xTaskNotifyGive(g_exec);
+            }
+            if (n_ev < 4) evs[n_ev++] = make_event(code::kEvtOta, static_cast<uint8_t>(ota_r));
+        }
+        if (ota::restart_due(now)) {
+            ESP_LOGI(TAG, "restarting into the new firmware");
+            esp_restart();
+        }
+
         // USB suspend/unmount: abort, the result stays in the slot; on resume: neutral first
         const bool ready = usb::ready();
         if (ready != was_ready) {
+            if (!ready) ota::abort();
             Lock l;
             if (!ready) {
                 request_cancel(kUsb);
@@ -675,6 +746,7 @@ void safety_task(void*) {
         // DTR drop = the host closed the port: like a watchdog now, and the session ends
         const bool dtr = usb::dtr();
         if (was_dtr && !dtr) {
+            ota::abort();  // the host is gone: a transfer or a waiting update ends with it
             Lock l;
             request_cancel(kNewSession);
             S.session_active = false;
@@ -739,9 +811,10 @@ void start() {
     io.pull_up_en = GPIO_PULLUP_ENABLE;
     gpio_config(&io);
     led::init();
+    ota::init();
 
     xTaskCreate(exec_task, "exec", 4096, nullptr, 6, &g_exec);
-    xTaskCreate(rx_task, "rx", 4096, nullptr, 5, nullptr);
+    xTaskCreate(rx_task, "rx", 6144, nullptr, 5, nullptr);  // OTA flash calls need the room
     xTaskCreate(safety_task, "safety", 4096, nullptr, 7, nullptr);
     ESP_LOGI(TAG, "open_hands fw %u.%u.%u, reset reason %d, %s", kFwVersion[0], kFwVersion[1], kFwVersion[2],
              static_cast<int>(rr), S.armed ? "armed" : "DISARMED");

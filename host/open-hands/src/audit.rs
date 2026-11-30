@@ -132,13 +132,18 @@ fn redact_known(tool: &str, m: &serde_json::Map<String, Value>) -> serde_json::M
     m.iter().map(|(k, v)| (k.clone(), if keep(k, v) { v.clone() } else { hashed(v) })).collect()
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+/// SHA-256 through Windows CNG; None if the call fails.
+pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     let mut out = [0u8; 32];
     let st = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), 32) };
-    if st != 0 {
-        return "unavailable".into();
+    (st == 0).then_some(out)
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    match sha256(data) {
+        Some(h) => h.iter().map(|b| format!("{b:02x}")).collect(),
+        None => "unavailable".into(),
     }
-    out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// RFC 3339 UTC with milliseconds, e.g. 2026-11-29T23:05:01.123Z.

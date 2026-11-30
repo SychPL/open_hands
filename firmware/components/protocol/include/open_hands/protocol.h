@@ -18,6 +18,7 @@ constexpr size_t kMaxPayload = kMaxFrame - kHeaderLen - kCrcLen;
 constexpr size_t kMaxWire = 260;  // COBS-encoded frame + 0x00, with margin
 constexpr uint16_t kHidMax = 32767;
 constexpr size_t kTypeMaxPairs = 48;
+constexpr size_t kOtaChunkMax = 240;  // OTA_DATA: offset u32 + data fits kMaxPayload (SPEC 16 M12)
 
 namespace code {
 constexpr uint8_t kHello = 0x01;
@@ -35,6 +36,11 @@ constexpr uint8_t kKeys = 0x20;
 constexpr uint8_t kTap = 0x21;
 constexpr uint8_t kType = 0x22;
 constexpr uint8_t kConsumer = 0x23;
+constexpr uint8_t kOtaBegin = 0x30;
+constexpr uint8_t kOtaData = 0x31;
+constexpr uint8_t kOtaEnd = 0x32;
+constexpr uint8_t kOtaCommit = 0x33;
+constexpr uint8_t kOtaAbort = 0x34;
 constexpr uint8_t kReply = 0x80;
 constexpr uint8_t kEvtKill = 0xE0;
 constexpr uint8_t kEvtWatchdog = 0xE1;
@@ -42,6 +48,7 @@ constexpr uint8_t kEvtMaxHold = 0xE2;
 constexpr uint8_t kEvtUsb = 0xE3;
 constexpr uint8_t kEvtKbdLeds = 0xE4;
 constexpr uint8_t kEvtFault = 0xE5;
+constexpr uint8_t kEvtOta = 0xE6;
 }  // namespace code
 
 enum class Status : uint8_t {
@@ -56,6 +63,7 @@ enum class Status : uint8_t {
     kStaleSession = 0x18,
     kSeqReuse = 0x19,
     kFault = 0x1A,
+    kOtaFailed = 0x1B,
 };
 
 enum class FrameError : uint8_t { kNone = 0, kTooShort, kBadVersion, kBadCrc, kTooLong, kBadCobs };
@@ -110,6 +118,9 @@ struct Command {
         struct { uint8_t mods, key; uint16_t hold_ms; } tap;
         struct { uint16_t per_key_ms; uint8_t n; uint8_t pairs[kTypeMaxPairs][2]; } type;
         struct { uint16_t usage; uint8_t count; uint16_t hold_ms; } consumer;
+        struct { uint32_t size; uint8_t sha256[32]; } ota_begin;
+        struct { uint32_t offset; uint8_t n; uint8_t data[kOtaChunkMax]; } ota_data;
+        struct { uint8_t digest[32]; } ota_commit;
     } u;
 };
 
@@ -128,6 +139,7 @@ size_t describe(const Command& c, char* out, size_t cap);
 constexpr uint8_t kFlagDuplicate = 0x01;
 constexpr uint32_t kCapsV1 = 0x37;  // abs, rel, keyboard, h-wheel, BOOT stop
 constexpr uint32_t kCapsConsumer = 0x08;  // Consumer Control report + CONSUMER (fw 0.3.0)
+constexpr uint32_t kCapsOta = 0x100;  // OTA_BEGIN..OTA_ABORT (fw 0.4.0)
 constexpr uint16_t kConsumerMax = 0x3FF;
 constexpr size_t kHelloInfoLen = 24;
 constexpr size_t kStatusInfoLen = 25;
