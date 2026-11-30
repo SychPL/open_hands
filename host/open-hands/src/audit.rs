@@ -123,6 +123,8 @@ fn redact_known(tool: &str, m: &serde_json::Map<String, Value>) -> serde_json::M
         Value::Null => true,
         Value::Number(_) => allows(tool, k, "number"),
         Value::Bool(_) => allows(tool, k, "boolean"),
+        // display_check is the host's 16-hex-digit layout hash; anything else in it is not ours
+        Value::String(s) if k == "display_check" => s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()),
         Value::String(s) => plain(tool, k) && token(s),
         Value::Array(a) => plain(tool, k) && a.iter().all(|x| x.as_str().is_some_and(token)),
         Value::Object(o) => k == "region" && o.iter().all(|(n, x)| ["x", "y", "w", "h"].contains(&n.as_str()) && x.is_number()),
@@ -175,8 +177,11 @@ mod tests {
         assert_eq!(a["sequence"]["chars"], json!(r#"["h","i"]"#.len()));
         assert_eq!((&a["control_id"], &a["request_id"]), (&json!("c1"), &json!("r1")));
         assert!(redact("esp_control", &json!({"operation": "begin", "task_id": "send the report"}), true)["task_id"]["sha256"].is_string());
-        let a = redact("esp_click", &json!({"modifiers": ["ctrl"], "button": "left", "x": 10, "coords": "screen", "display_check": "0123abcd"}), true);
-        assert_eq!(a, json!({"modifiers": ["ctrl"], "button": "left", "x": 10, "coords": "screen", "display_check": "0123abcd"}));
+        let a = redact("esp_click", &json!({"modifiers": ["ctrl"], "button": "left", "x": 10, "coords": "screen", "display_check": "0123abcd0123abcd"}), true);
+        assert_eq!(a, json!({"modifiers": ["ctrl"], "button": "left", "x": 10, "coords": "screen", "display_check": "0123abcd0123abcd"}));
+        // display_check stays in clear only as the host's 16 hex digits
+        assert_eq!(redact("esp_move", &json!({"display_check": "0123456789abcdef"}), true)["display_check"], "0123456789abcdef");
+        assert!(redact("esp_move", &json!({"display_check": "sekret123"}), true)["display_check"]["sha256"].is_string());
         let a = redact("esp_screenshot", &json!({"region": {"x": 1, "w": 2}, "format": "png"}), true);
         assert_eq!(a, json!({"region": {"x": 1, "w": 2}, "format": "png"}));
         // text under a declared plain name is hashed; undeclared fields, names included, are one hash
