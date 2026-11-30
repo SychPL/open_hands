@@ -4,7 +4,7 @@
 //! name; any other field, name included, goes into one `unknown_fields` hash. Every declared
 //! argument that can carry text is replaced by its length and SHA-256: esp_type and esp_paste
 //! text, keys, task_id, and any field, at any depth, that is not an id or enum field of that tool
-//! holding a short token. Rotation:
+//! holding a short token. Arguments the tool rejected as bad_args are hashed whole. Rotation:
 //! past 10 MB the file becomes .1 (.1 becomes .2, the old .2 goes), so at most 3 files.
 
 use crate::dispatch::data_dir;
@@ -32,7 +32,7 @@ pub fn record(client: u64, tool: &str, args: &Value, result: &Result<Value, Valu
         "time": utc(SystemTime::now()),
         "client": client,
         "tool": tool,
-        "args": redact(tool, args, crate::config::get().redact_text),
+        "args": logged(tool, args, result, crate::config::get().redact_text),
         "outcome": outcome,
         "ms": took.as_millis() as u64,
     });
@@ -88,6 +88,15 @@ fn declared(tool: &str, field: &str) -> bool {
 /// The schema of `tool` allows `ty` for `field`.
 fn allows(tool: &str, field: &str, ty: &str) -> bool {
     crate::mcp::field_types(tool, field).is_some_and(|t| t.iter().any(|x| x == ty || (ty == "number" && x == "integer")))
+}
+
+/// The arguments as the audit line keeps them. Arguments the tool rejected (bad_args) may have
+/// any shape, so they are never kept in clear.
+fn logged(tool: &str, args: &Value, result: &Result<Value, Value>, on: bool) -> Value {
+    match result {
+        Err(e) if on && e["error"] == "bad_args" => hashed(args),
+        _ => redact(tool, args, on),
+    }
 }
 
 fn redact(tool: &str, args: &Value, on: bool) -> Value {
@@ -192,6 +201,17 @@ mod tests {
         let a = redact("esp_control", &json!({"task_id": 42, "operation": true}), true);
         assert!(a["task_id"]["sha256"].is_string() && a["operation"]["sha256"].is_string(), "{a}");
         assert_eq!(redact("esp_keys", &json!({"allow_focus_change": true}), true)["allow_focus_change"], true);
+    }
+
+    #[test]
+    fn rejected_arguments_are_hashed_whole() {
+        let args = json!({"modifiers": ["client", "secret"], "x": 1.5});
+        let l = logged("esp_click", &args, &Err(json!({"error": "bad_args"})), true);
+        assert!(l["sha256"].is_string() && !l.to_string().contains("secret"), "{l}");
+        // other errors and results keep the usual redaction; off keeps everything
+        let ok = json!({"modifiers": ["ctrl"], "x": 1});
+        assert_eq!(logged("esp_click", &ok, &Err(json!({"error": "user_interrupt"})), true), ok);
+        assert_eq!(logged("esp_click", &args, &Err(json!({"error": "bad_args"})), false), args);
     }
 
     #[test]
