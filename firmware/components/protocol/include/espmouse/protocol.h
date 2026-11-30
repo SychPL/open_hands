@@ -34,6 +34,7 @@ constexpr uint8_t kDrag = 0x15;
 constexpr uint8_t kKeys = 0x20;
 constexpr uint8_t kTap = 0x21;
 constexpr uint8_t kType = 0x22;
+constexpr uint8_t kConsumer = 0x23;
 constexpr uint8_t kReply = 0x80;
 constexpr uint8_t kEvtKill = 0xE0;
 constexpr uint8_t kEvtWatchdog = 0xE1;
@@ -108,6 +109,7 @@ struct Command {
         struct { uint8_t mods; uint8_t keys[6]; } keys;
         struct { uint8_t mods, key; uint16_t hold_ms; } tap;
         struct { uint16_t per_key_ms; uint8_t n; uint8_t pairs[kTypeMaxPairs][2]; } type;
+        struct { uint16_t usage; uint8_t count; uint16_t hold_ms; } consumer;
     } u;
 };
 
@@ -125,6 +127,8 @@ size_t describe(const Command& c, char* out, size_t cap);
 
 constexpr uint8_t kFlagDuplicate = 0x01;
 constexpr uint32_t kCapsV1 = 0x37;  // abs, rel, keyboard, h-wheel, BOOT stop
+constexpr uint32_t kCapsConsumer = 0x08;  // Consumer Control report + CONSUMER (fw 0.3.0)
+constexpr uint16_t kConsumerMax = 0x3FF;
 constexpr size_t kHelloInfoLen = 24;
 constexpr size_t kStatusInfoLen = 25;
 

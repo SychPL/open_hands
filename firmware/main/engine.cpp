@@ -42,7 +42,7 @@ const char* TAG = "engine";
 
 enum AbortReason : uint8_t { kAbortCmd = 1, kBoot = 2, kWatchdog = 3, kMaxHold = 4, kUsb = 5, kNewSession = 6 };
 constexpr uint8_t kFaultNeutral = 1;
-constexpr uint8_t kFwVersion[3] = {0, 2, 0};
+constexpr uint8_t kFwVersion[3] = {0, 3, 0};
 
 struct Slot {
     bool used;
@@ -232,6 +232,11 @@ bool kbd(const Run& r, uint8_t mods, const uint8_t keys[6]) {
     return true;
 }
 
+bool consumer(const Run& r, uint16_t usage) {
+    esp_task_wdt_reset();
+    return usb::send_consumer(usage, &g_cancel_gen, r.gen) == usb::Send::kOk;
+}
+
 bool abs_move(const Run& r, uint16_t x, uint16_t y) {
     esp_task_wdt_reset();
     if (x == 0 && y == 0) x = 1;  // Windows ignores an absolute report of exactly (0,0) (S0, SPEC 5.6)
@@ -304,11 +309,20 @@ bool run_action(const Command& c, const Run& r, uint8_t* done) {
             }
             return true;
         }
+        case code::kConsumer: {
+            const auto& k = c.u.consumer;
+            for (uint8_t i = 0; i < k.count; i++) {
+                // gap = hold; the key is always released before the action ends (SPEC 5.6)
+                if (!consumer(r, k.usage) || !wait(r, k.hold_ms) || !consumer(r, 0)) return false;
+                if (i + 1 < k.count && !wait(r, k.hold_ms)) return false;
+            }
+            return true;
+        }
         default: return true;
     }
 }
 
-// Neutral sequence: buttons 0, keyboard empty. A failure while USB is ready disarms (FAULT).
+// Neutral sequence: buttons 0, keyboard empty, no consumer key. A failure while USB is ready disarms (FAULT).
 // Returns false on that failure. While USB is not ready there is nothing to release now; the
 // epoch rule makes the first report after resume a neutral one.
 bool neutral() {
@@ -318,8 +332,9 @@ bool neutral() {
     if (usb::ready()) {
         const bool a = usb::send_rel(0, 0, 0, 0, 0, nullptr, 0) == usb::Send::kOk;
         const bool b = usb::send_kbd(0, none, nullptr, 0) == usb::Send::kOk;
-        fault = !(a && b) && usb::ready();
-        if (a && b) usb::set_neutral_epoch(epoch);
+        const bool k = usb::send_consumer(0, nullptr, 0) == usb::Send::kOk;
+        fault = !(a && b && k) && usb::ready();
+        if (a && b && k) usb::set_neutral_epoch(epoch);
     }
     PendingEvent ev{};
     {
@@ -432,7 +447,7 @@ void handle_hello(const Frame& f, const Command& c) {
         S.last_rx = now_ms();
         h.proto = kVersion;
         memcpy(h.fw, kFwVersion, 3);
-        h.caps = kCapsV1;
+        h.caps = kCapsV1 | kCapsConsumer;
         memcpy(h.mac, S.mac, 6);
         h.max_payload = kMaxPayload;
         h.armed = S.armed;

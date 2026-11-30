@@ -81,6 +81,7 @@ fn build() -> Vectors {
         ("tap", Command::Tap { mods: 0x40, key: 0x1E, hold_ms: 2000 }),
         ("type_1", Command::Type { per_key_ms: 2, pairs: vec![(0, 4)] }),
         ("type_48", Command::Type { per_key_ms: 200, pairs: (0..48).map(|i| (i as u8 & 0x42, 4 + i as u8)).collect() }),
+        ("consumer", Command::Consumer { usage: 0x3FF, count: 50, hold_ms: 2000 }),
     ];
     let requests = cmds
         .into_iter()
@@ -127,6 +128,10 @@ fn build() -> Vectors {
         ("type_per_key_1", code::TYPE, &[1, 0, 1, 0, 4], Status::BadArgs),
         ("hello_wd_499", code::HELLO, &[2, 2, 0xF3, 0x01, 0], Status::BadArgs),
         ("hello_min_gt_max", code::HELLO, &[3, 2, 0xDC, 0x05, 0], Status::BadArgs),
+        ("consumer_usage_0", code::CONSUMER, &[0, 0, 1, 30, 0], Status::BadArgs),
+        ("consumer_usage_0x400", code::CONSUMER, &[0, 4, 1, 30, 0], Status::BadArgs),
+        ("consumer_count_51", code::CONSUMER, &[0xE2, 0, 51, 30, 0], Status::BadArgs),
+        ("consumer_hold_2001", code::CONSUMER, &[0xE2, 0, 1, 0xD1, 0x07], Status::BadArgs),
     ];
     for (name, c, p, st) in bad_args {
         let f = Frame::new(*c, s, 9, p.to_vec());

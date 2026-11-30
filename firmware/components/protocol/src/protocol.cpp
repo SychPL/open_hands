@@ -165,6 +165,7 @@ int payload_len(uint8_t c) {
         case code::kKeys: return 7;
         case code::kTap: return 4;
         case code::kType: return 3;
+        case code::kConsumer: return 5;
         default: return -1;
     }
 }
@@ -173,7 +174,9 @@ bool in(uint32_t v, uint32_t lo, uint32_t hi) { return v >= lo && v <= hi; }
 
 }  // namespace
 
-bool is_action(uint8_t c) { return (c >= code::kMoveAbs && c <= code::kDrag) || (c >= code::kKeys && c <= code::kType); }
+bool is_action(uint8_t c) {
+    return (c >= code::kMoveAbs && c <= code::kDrag) || (c >= code::kKeys && c <= code::kConsumer);
+}
 
 Status parse_command(uint8_t c, const uint8_t* p, size_t len, Command* out) {
     const int want = payload_len(c);
@@ -270,6 +273,14 @@ Status parse_command(uint8_t c, const uint8_t* p, size_t len, Command* out) {
             }
             break;
         }
+        case code::kConsumer: {
+            auto& k = cmd.u.consumer;
+            k.usage = r.u16();
+            k.count = r.u8();
+            k.hold_ms = r.u16();
+            ok = in(k.usage, 1, kConsumerMax) && in(k.count, 1, 50) && in(k.hold_ms, 1, 2000);
+            break;
+        }
         default: return Status::kUnknownCmd;
     }
     if (!ok) return Status::kBadArgs;
@@ -295,6 +306,7 @@ uint32_t estimated_ms(const Command& c) {
             return static_cast<uint32_t>(c.u.drag.pre_ms) + c.u.drag.duration_ms + c.u.drag.post_ms;
         case code::kTap: return c.u.tap.hold_ms;
         case code::kType: return static_cast<uint32_t>(c.u.type.n) * c.u.type.per_key_ms;
+        case code::kConsumer: return static_cast<uint32_t>(c.u.consumer.count) * 2 * c.u.consumer.hold_ms;
         default: return 0;
     }
 }
@@ -355,6 +367,9 @@ size_t describe(const Command& c, char* buf, size_t cap) {
             for (size_t i = 0; i < u.type.n; i++) {
                 o.add(i ? ",%u:%u" : "%u:%u", u.type.pairs[i][0], u.type.pairs[i][1]);
             }
+            break;
+        case code::kConsumer:
+            o.add("consumer usage=%u count=%u hold=%u", u.consumer.usage, u.consumer.count, u.consumer.hold_ms);
             break;
         default: o.add("unknown code=%u", c.code); break;
     }

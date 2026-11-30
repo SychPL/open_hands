@@ -1,5 +1,5 @@
 // USB composite device: CDC-ACM (control channel) + one HID interface with report IDs
-// 1 absolute X/Y, 2 relative mouse with buttons/wheel/pan, 3 keyboard (SPEC 5.2).
+// 1 absolute X/Y, 2 relative mouse with buttons/wheel/pan, 3 keyboard, 4 Consumer Control (SPEC 5.2).
 #pragma once
 
 #include <stddef.h>
@@ -38,6 +38,7 @@ Send send_abs(uint16_t x, uint16_t y, const std::atomic<uint32_t>* cancel_gen, u
 Send send_rel(uint8_t buttons, int16_t dx, int16_t dy, int8_t wheel, int8_t pan,
               const std::atomic<uint32_t>* cancel_gen, uint32_t gen);
 Send send_kbd(uint8_t mods, const uint8_t keys[6], const std::atomic<uint32_t>* cancel_gen, uint32_t gen);
+Send send_consumer(uint16_t usage, const std::atomic<uint32_t>* cancel_gen, uint32_t gen);
 
 }  // namespace usb
 }  // namespace espmouse

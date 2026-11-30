@@ -17,6 +17,7 @@ pub mod code {
     pub const KEYS: u8 = 0x20;
     pub const TAP: u8 = 0x21;
     pub const TYPE: u8 = 0x22;
+    pub const CONSUMER: u8 = 0x23;
 
     pub const REPLY: u8 = 0x80;
 
@@ -32,6 +33,10 @@ pub mod code {
 pub const PROTO: u8 = 2;
 /// `caps` bits: abs mouse, rel mouse, keyboard, h-wheel, BOOT stop.
 pub const CAPS_V1: u32 = 0b11_0111;
+/// `caps` bit 3: Consumer Control report and the CONSUMER command (firmware 0.3.0+).
+pub const CAPS_CONSUMER: u32 = 1 << 3;
+/// Highest Consumer Control usage the report descriptor declares.
+pub const CONSUMER_MAX: u16 = 0x3FF;
 pub const TYPE_MAX_PAIRS: usize = 48;
 pub const HID_MAX: u16 = 32767;
 
@@ -98,6 +103,7 @@ pub enum Command {
     Keys { mods: u8, keys: [u8; 6] },
     Tap { mods: u8, key: u8, hold_ms: u16 },
     Type { per_key_ms: u16, pairs: Vec<(u8, u8)> },
+    Consumer { usage: u16, count: u8, hold_ms: u16 },
 }
 
 struct Reader<'a> {
@@ -145,12 +151,13 @@ pub fn payload_len(cmd: u8) -> Option<usize> {
         code::KEYS => 7,
         code::TAP => 4,
         code::TYPE => 3, // minimum; checked against n in parse
+        code::CONSUMER => 5,
         _ => return None,
     })
 }
 
 pub fn is_action(cmd: u8) -> bool {
-    (code::MOVE_ABS..=code::DRAG).contains(&cmd) || (code::KEYS..=code::TYPE).contains(&cmd)
+    (code::MOVE_ABS..=code::DRAG).contains(&cmd) || (code::KEYS..=code::CONSUMER).contains(&cmd)
 }
 
 impl Command {
@@ -171,6 +178,7 @@ impl Command {
             Keys { .. } => code::KEYS,
             Tap { .. } => code::TAP,
             Type { .. } => code::TYPE,
+            Consumer { .. } => code::CONSUMER,
         }
     }
 
@@ -251,6 +259,11 @@ impl Command {
                 let pairs = (0..n).map(|_| (r.u8(), r.u8())).collect();
                 Command::Type { per_key_ms, pairs }
             }
+            code::CONSUMER => {
+                let (usage, count, hold_ms) = (r.u16(), r.u8(), r.u16());
+                check((1..=CONSUMER_MAX).contains(&usage) && (1..=50).contains(&count) && (1..=2000).contains(&hold_ms))?;
+                Command::Consumer { usage, count, hold_ms }
+            }
             _ => return Err(Status::UnknownCmd),
         };
         Ok(c)
@@ -306,6 +319,11 @@ impl Command {
                     b.extend([*m, *k]);
                 }
             }
+            Consumer { usage, count, hold_ms } => {
+                w16(&mut b, *usage);
+                b.push(*count);
+                w16(&mut b, *hold_ms);
+            }
         }
         b
     }
@@ -328,6 +346,7 @@ impl Command {
             Drag { duration_ms, pre_ms, post_ms, .. } => *pre_ms as u32 + *duration_ms as u32 + *post_ms as u32,
             Tap { hold_ms, .. } => *hold_ms as u32,
             Type { per_key_ms, pairs } => pairs.len() as u32 * *per_key_ms as u32,
+            Consumer { count, hold_ms, .. } => *count as u32 * 2 * *hold_ms as u32,
             Hello { .. } | Ping | GetStatus | Abort | ReleaseAll => 0,
         }
     }
@@ -364,6 +383,7 @@ impl Command {
                 pairs.len(),
                 pairs.iter().map(|(m, k)| format!("{m}:{k}")).collect::<Vec<_>>().join(",")
             ),
+            Consumer { usage, count, hold_ms } => format!("consumer usage={usage} count={count} hold={hold_ms}"),
         }
     }
 }
@@ -597,6 +617,7 @@ mod tests {
             Command::Keys { mods: 0x02, keys: [4, 5, 0, 0, 0, 0] },
             Command::Tap { mods: 0x01, key: 0x06, hold_ms: 30 },
             Command::Type { per_key_ms: 12, pairs: vec![(0, 4), (2, 4), (0x40, 0x1E)] },
+            Command::Consumer { usage: 0xE2, count: 2, hold_ms: 30 },
         ]
     }
 
@@ -628,6 +649,11 @@ mod tests {
             (code::TYPE, &[12, 0, 0], BadArgs),              // n 0
             (code::TYPE, &[12, 0, 2, 0, 4], BadArgs),        // n 2, one pair
             (code::TYPE, &[1, 0, 1, 0, 4], BadArgs),         // per_key 1
+            (code::CONSUMER, &[0, 0, 1, 30, 0], BadArgs),    // usage 0
+            (code::CONSUMER, &[0, 4, 1, 30, 0], BadArgs),    // usage 0x400
+            (code::CONSUMER, &[0xE2, 0, 51, 30, 0], BadArgs), // count 51
+            (code::CONSUMER, &[0xE2, 0, 1, 0, 0], BadArgs),  // hold 0
+            (code::CONSUMER, &[0xE2, 0, 1, 30], BadArgs),    // short
         ];
         for (c, p, want) in bad {
             assert_eq!(Command::parse(*c, p), Err(*want), "cmd {c:#x} {p:?}");
@@ -646,6 +672,7 @@ mod tests {
         assert_eq!(Command::MoveRel { dx: 128, dy: -10 }.estimated_ms(), 16);
         assert_eq!(Command::Click { button: 1, count: 2, hold_ms: 40, gap_ms: 80 }.estimated_ms(), 240);
         assert_eq!(Command::Type { per_key_ms: 12, pairs: vec![(0, 4); 48] }.estimated_ms(), 576);
+        assert_eq!(Command::Consumer { usage: 0xE9, count: 3, hold_ms: 30 }.estimated_ms(), 180);
     }
 
     #[test]

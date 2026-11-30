@@ -20,9 +20,9 @@ namespace {
 
 constexpr uint16_t kVid = 0x303A;
 constexpr uint16_t kPid = 0x4E54;  // test PID until an official one (espressif/usb-pids)
-constexpr uint16_t kBcd = 0x0100;  // bump on every descriptor change (Windows caches them)
+constexpr uint16_t kBcd = 0x0101;  // bump on every descriptor change (Windows caches them)
 
-enum : uint8_t { RID_ABS = 1, RID_REL = 2, RID_KBD = 3 };
+enum : uint8_t { RID_ABS = 1, RID_REL = 2, RID_KBD = 3, RID_CONSUMER = 4 };
 
 // Same layout as the S0 spike, variant A (measured on Windows 11, spike/RESULTS.md).
 const uint8_t kReportDesc[] = {
@@ -85,6 +85,8 @@ const uint8_t kReportDesc[] = {
     HID_COLLECTION_END,
     // ID 3: keyboard, 6KRO, LED output report (arrives via SET_REPORT on EP0).
     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(RID_KBD)),
+    // ID 4: Consumer Control, one 16-bit usage (0 = nothing pressed), fw 0.3.0 (SPEC 5.2).
+    TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(RID_CONSUMER)),
 };
 
 enum : uint8_t { ITF_CDC = 0, ITF_CDC_DATA, ITF_HID, ITF_COUNT };
@@ -281,6 +283,10 @@ Send send_kbd(uint8_t mods, const uint8_t keys[6], const std::atomic<uint32_t>* 
     KbdReport r{mods, 0, {}};
     memcpy(r.keys, keys, 6);
     return send_report(RID_KBD, &r, sizeof r, gen, expect);
+}
+
+Send send_consumer(uint16_t usage, const std::atomic<uint32_t>* gen, uint32_t expect) {
+    return send_report(RID_CONSUMER, &usage, sizeof usage, gen, expect);  // little-endian like HID
 }
 
 }  // namespace usb

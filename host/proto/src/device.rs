@@ -11,7 +11,7 @@
 //! relies on them: its guards read STATUS before an action). Those phases are covered by
 //! HIL tests of the real firmware (SPEC 11.4).
 
-use crate::cmd::{code, AbortReason, Command, Event, HelloInfo, Reply, Status, StatusInfo, CAPS_V1, PROTO};
+use crate::cmd::{code, AbortReason, Command, Event, HelloInfo, Reply, Status, StatusInfo, CAPS_CONSUMER, CAPS_V1, PROTO};
 use crate::crc::crc16;
 use crate::frame::{Frame, MAX_PAYLOAD};
 
@@ -34,6 +34,9 @@ struct Slot {
 
 #[derive(Debug)]
 pub struct Device {
+    /// Version and `caps` reported in HELLO: firmware 0.3.0 by default; tests set older ones.
+    pub fw: [u8; 3],
+    pub caps: u32,
     pub boot_id: u32,
     pub armed: bool,
     pub reset_reason: u8,
@@ -63,6 +66,8 @@ impl Device {
     /// `session_seed`: random start of the session counter (SPEC 5.5).
     pub fn new(boot_id: u32, session_seed: u16) -> Device {
         Device {
+            fw: [0, 3, 0],
+            caps: CAPS_V1 | CAPS_CONSUMER,
             boot_id,
             armed: true,
             reset_reason: 1,
@@ -77,7 +82,7 @@ impl Device {
             mods: 0,
             keys: [0; 6],
             held: Vec::new(),
-            kbd_leds: 0,
+            kbd_leds: 0x80, // fw 0.2.0+: Windows sent the LED state after mount (SPEC 5.2)
             usb_mounted: true,
             usb_suspended: false,
             last_evt: 0,
@@ -182,8 +187,8 @@ impl Device {
             self.last_rx = now;
             let info = HelloInfo {
                 proto: PROTO,
-                fw: [0, 1, 0],
-                caps: CAPS_V1,
+                fw: self.fw,
+                caps: self.caps,
                 mac: self.mac,
                 max_payload: MAX_PAYLOAD as u16,
                 armed: self.armed,
