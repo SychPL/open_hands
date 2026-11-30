@@ -58,9 +58,9 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
 fn plain(tool: &str, field: &str) -> bool {
     let own: &[&str] = match tool {
         "esp_control" => &["operation"],
-        "esp_move" => &["coords", "screenshot_id", "display_check"],
-        "esp_click" | "esp_drag" => &["coords", "screenshot_id", "display_check", "button", "modifiers"],
-        "esp_scroll" => &["coords", "screenshot_id", "display_check", "direction"],
+        "esp_move" => &["coords", "screenshot_id"],
+        "esp_click" | "esp_drag" => &["coords", "screenshot_id", "button", "modifiers"],
+        "esp_scroll" => &["coords", "screenshot_id", "direction"],
         "esp_button" => &["button", "state"],
         "esp_media" => &["key"],
         "esp_screenshot" => &["format"],
@@ -182,6 +182,7 @@ mod tests {
         // display_check stays in clear only as the host's 16 hex digits
         assert_eq!(redact("esp_move", &json!({"display_check": "0123456789abcdef"}), true)["display_check"], "0123456789abcdef");
         assert!(redact("esp_move", &json!({"display_check": "sekret123"}), true)["display_check"]["sha256"].is_string());
+        assert!(redact("esp_move", &json!({"display_check": ["tajne", "dane"]}), true)["display_check"]["sha256"].is_string());
         let a = redact("esp_screenshot", &json!({"region": {"x": 1, "w": 2}, "format": "png"}), true);
         assert_eq!(a, json!({"region": {"x": 1, "w": 2}, "format": "png"}));
         // text under a declared plain name is hashed; undeclared fields, names included, are one hash
