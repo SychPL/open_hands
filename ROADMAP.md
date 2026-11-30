@@ -2,6 +2,16 @@
 
 Stan na 2026-11-30: S0 i M1-M5 zrobione i przetestowane na płytce pod Windows 11 (firmware 0.3.0, host 0.3.0, szczegóły w `SPEC.md` §16). Ten plik zastępuje §13 SPEC jako plan na dalej. Pierwszą wersję zaproponował Codex (`.specs/review/codex-roadmap-r1.md`); sekcja o linii produktów z open_mess powstała przy scalaniu i przeszła 10 rund recenzji Codex (`.specs/review/codex-roadmap-r*.md`, trend znalezisk 10, 10, 10, 5, 3, 4, 4, 4, 3). Znaleziska r10 (1×P1, 2×P2) są wprowadzone bez kolejnej rundy; dalsze szczegóły dopracują specy L1-L3.
 
+## Stan (2026-11-30)
+
+- ✅ **S0, M1-M5** - spike, protokół, firmware, host, tekst i zrzuty, schowek, multimedia, instalator (SPEC §16).
+- ✅ **L1 - nazwa open_hands** - binarka `oh`, firmware 0.3.1 z nazwami USB `open_hands`, repo `SychPL/open_hands`, gałąź `main`.
+- ✅ **M6 - wydanie, CI, konwencje** - wydanie `v0.3.1` z workflow z tagu, CI (Windows, Linux, ESP-IDF), audit bez treści, `oh --version`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`.
+- ✅ **Otwarcie projektu** - repo publiczne, MIT OR Apache-2.0 (D-2), flasher w przeglądarce na https://sychpl.github.io/open_hands/, `ARCHITECTURE.md` po angielsku, demo GIF, issues #1-#9 (trzy przypięte jako good first issue), Discussions.
+- ⏳ **Dioda statusu (issue #1)** - kod w firmware 0.3.2 (`firmware/main/led.cpp`), czeka na test na płytce i wydanie.
+- ⏳ **Ogłoszenie** - szkice w `launch/drafts.md` (poza gitem), wysyła użytkownik.
+- ⬜ M7, M10, L2, L3, M8, M9, M11, publiczne wydanie (własny PID, podpis `.exe`).
+
 ## Kierunek
 
 espmouse daje agentowi AI ręce i oczy na komputerze użytkownika: sprzętową mysz i klawiaturę, które Windows traktuje jak fizyczne, oraz zrzuty ekranu. open_mess (`SychPL/open_mess`) daje temu samemu agentowi komunikatory użytkownika. Razem tworzą jedną linię: **agent pracuje na twoim komputerze, a granice wyznaczasz ty, nie agent.**
@@ -19,10 +29,10 @@ Wspólne zasady linii:
 
 | Kamień | Wartość dla użytkownika | Koszt | Ryzyko | Udział użytkownika |
 |---|---|---|---|---|
-| L1 - wspólne nazewnictwo | wysoka dla spójności, tania teraz, droga po publicznym wydaniu | niski | zmiana nazwy w kodzie i firmware | wgranie firmware, odinstalowanie starej wersji |
+| ✅ L1 - wspólne nazewnictwo | wysoka dla spójności, tania teraz, droga po publicznym wydaniu | niski | zmiana nazwy w kodzie i firmware | wgranie firmware, odinstalowanie starej wersji |
 | L2 - wspólny instalator i aktualizacja | wysoka: jedna instalacja obu produktów, firmware i klientów MCP | średni | zmiany w dwóch repozytoriach naraz, podpis wydań | wybór produktów, test na czystym profilu |
 | L3 - hub: jedna ikona w zasobniku | średnia teraz, rośnie z każdym kolejnym MCP | średni | przeniesienie ikony open_mess, kontrakt zasobnika | projekt menu huba |
-| M6 - wydanie 0.3.1, CI, konwencje linii | wysoka: instalacja i aktualizacja z jednego sprawdzalnego wydania | średni | rozbieżność paczki ze źródłem, ograniczenia CI | test pobrania i flashowania; D-2 |
+| ✅ M6 - wydanie 0.3.1, CI, konwencje linii | wysoka: instalacja i aktualizacja z jednego sprawdzalnego wydania | średni | rozbieżność paczki ze źródłem, ograniczenia CI | test pobrania i flashowania; D-2 |
 | M7 - bezpieczeństwo po wznowieniu | wysoka: przytrzymane wejście zwolnione po uśpieniu | średni | test wymaga uśpienia PC | uśpienie, wybudzenie, płytka |
 | M10 - ochrona zatwierdzania open_mess | wysoka przy obu produktach i „z potwierdzeniem” w open_mess | średni | identyfikacja okien powiadomień | test z prawdziwym zatwierdzaniem open_mess |
 | M8 - dwa hosty i dwa konta | średnia | średni | Claude Desktop może zachować się inaczej niż klient testowy | Claude Desktop, drugie konto Windows |
@@ -35,7 +45,9 @@ Kolejność: L1, M6, M7, M10 (badanie i strażnik na Windows 11), L2, L3, M8, M9
 
 Wspólne kawałki rodziny (konwencje, biblioteka instalatora, hub z ikoną w zasobniku, zestaw UI) mieszkają w osobnym repozytorium rodziny `SychPL/open_tools`, a nie w żadnym z produktów. Produkty zależą od niego, nie od siebie nawzajem: espmouse działa bez open_mess i odwrotnie. Rodzina jest otwarta: każdy kolejny własny serwer MCP dostaje kontrakt huba (szablon w repozytorium rodziny) i dokłada się do tej samej ikony zamiast przynosić własną. Cudze serwery z własną ikoną ją zachowują; hub pokazuje tylko ich wpis.
 
-### L1 - wspólne nazewnictwo
+### L1 - wspólne nazewnictwo ✅
+
+Zrobione 2026-11-30 (SPEC §16 L1), bez migracji.
 
 **Cel:** po nazwie, folderze, zmiennej i serwerze MCP widać, że produkt należy do rodziny.
 
@@ -94,7 +106,7 @@ Dziś: open_mess ma własną ikonę w zasobniku w demonie (stan, nagrywanie z pr
 - **Bezpieczeństwo:** hub i jego menu dochodzą do listy chronionych okien espmouse (M10), bo przez menu da się zatrzymać nagrywanie albo zwolnić wejście. Okno ustawień espmouse jest chronione zawsze i nie da się go zdjąć z listy, bo przez nie da się wyłączyć strażników, włączyć `paste_enabled` albo skrócić listę chronionych okien. Ta ochrona nie zależy od M10a (to okno własnego procesu espmouse, rozpoznawane po procesie), więc obowiązuje i jest testowana w obu wariantach, także przy D-5; okno ustawień espmouse powstaje dopiero razem z nią. Po L3 macierz M10 jest powtarzana na Windows 11, a na Windows 10 w M9. L3 startuje po wdrożonym M10b; gdy M10a wykaże, że strażnik jest niewykonalny, L3 wymaga jawnej decyzji użytkownika (D-5), że przyjmuje ochronę ograniczoną do opisanej granicy, a hub pokazuje to ostrzeżenie przy produktach z zatwierdzaniem.
 - **Kryterium:** z jednym produktem w hubie widać tylko jego, z dwoma oba, z dodanym cudzym serwerem MCP jego minimalny wpis; na prawdziwym pulpicie: stan open_mess i nagrywanie w menu huba, zatrzymanie nagrywania z huba, okno open_mess i okno espmouse otwierane z huba, powiadomienia zatwierdzania bez zmian, aktualizacja z huba; open_mess bez huba i po zabiciu huba ma znów własną ikonę ze wszystkimi akcjami; aktualizacja open_mess przechodzi okres próbny z hubem i bez, a z hubem zabitym w okresie próbnym zalicza go dopiero własna ikona; nieudany start UI open_mess nie zalicza okresu próbnego mimo potwierdzenia huba; po wylogowaniu i ponownym zalogowaniu wspólna ikona pojawia się sama; macierz M10 zielona na Windows 11, także dla okna ustawień espmouse (przy D-5: ostrzeżenie widoczne w hubie).
 
-## M6 - prywatne wydanie 0.3.1, CI i konwencje linii
+## M6 - wydanie 0.3.1, CI i konwencje linii ✅
 
 **Cel:** użytkownik pobiera, instaluje, aktualizuje i odtwarza dokładnie przetestowany zestaw host + firmware, a repozytorium działa według tych samych zasad co open_mess.
 
@@ -161,20 +173,20 @@ Dyktowanie z v2 SPEC (mikrofon INMP441 na płytce + whisper.cpp w hoście) dublo
 - **Warunek startu:** D-3 = tak i spec w open_mess (jego procesem, z recenzją).
 - **Kryterium:** 20 zdań po polsku (z liczbami, nazwami własnymi i interpunkcją) trafia do pola `hil_target.py` z dokładnością ustaloną w D-3; opóźnienie od końca mowy do wpisania tekstu w granicy z D-3, mierzone na CPU użytkownika.
 
-## Publiczne wydanie (po M6-M9, tylko na decyzję D-2)
+## Publiczne wydanie (D-2: repo publiczne od 2026-11-30)
 
-- Własny PID z `espressif/usb-pids` zamiast testowego PID Espressif (§5.2).
-- Licencja: MIT OR Apache-2.0 (D-2, zrobione).
-- Flasher ESP Web Tools na GitHub Pages.
-- Podpis `.exe` (np. Azure Trusted Signing) dopiero przy szerszej dystrybucji; podpis nie gwarantuje braku ostrzeżenia SmartScreen dla nowego pliku.
-- Pipeline wydania wzorowany na open_mess (`.specs/2026-10-28-release-pipeline.md` w open_mess).
+- ✅ Licencja: MIT OR Apache-2.0.
+- ✅ Flasher ESP Web Tools na GitHub Pages (`site/`, `.github/workflows/pages.yml`).
+- ✅ Pipeline wydania: `.github/workflows/release.yml` z tagu, po zielonym CI.
+- ⬜ Własny PID z `espressif/usb-pids` zamiast testowego PID Espressif (§5.2), przed rozdawaniem płytek innym.
+- ⬜ Podpis `.exe` (np. Azure Trusted Signing) dopiero przy szerszej dystrybucji; podpis nie gwarantuje braku ostrzeżenia SmartScreen dla nowego pliku.
 
 ## Później
 
-- Parametr `cursor` w `esp_screenshot` (§7.5), gdy test z agentem pokaże, że widoczny wskaźnik pomaga wybrać cel.
+- Parametr `cursor` w `esp_screenshot` (§7.5): issue #3 dla kontrybutorów.
 - Agent zamiast użytkownika (etap 3 open_mess) a espmouse: jeśli dołączanie do spotkań przez protokół okaże się niewykonalne, agent może obsłużyć oficjalnego klienta przez espmouse. To łamie zasadę open_mess „osobne urządzenie” i omija jego uprawnienia, więc tylko jako świadoma decyzja użytkownika.
 - Tryb zdalny (§13): osobny projekt z agentem readback na sterowanym PC i parowaniem ramek; zmienia granicę zaufania.
-- Linux X11/macOS, NKRO, adaptacyjne `per_key_ms`: dopiero przy drugiej platformie, realnym limicie klawiszy albo zmierzonych zgubionych znakach.
+- Linux X11/macOS (issues #4, #5), port na RP2040 (#6); NKRO i adaptacyjne `per_key_ms` dopiero przy realnym limicie klawiszy albo zmierzonych zgubionych znakach.
 - Digitizer: tylko jeśli M9 pokaże, że abs nie obejmuje potrzebnego obszaru, a rel nie osiąga progu.
 - Przywracanie schowka (R12): temat badawczy bez obietnicy.
 
