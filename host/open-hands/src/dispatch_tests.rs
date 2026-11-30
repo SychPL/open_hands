@@ -266,6 +266,7 @@ fn firmware_update_sends_the_image_and_blocks_input_until_the_board_decides() {
     port.firmware(|fw| fw.ota_single_press());
     let r = call(&esp, 7, "cli_update_wait", json!({})).unwrap();
     assert_eq!(r["updated"], false);
+    assert_eq!(port.sent().last(), Some(&Command::OtaAbort), "the board stops waiting whatever the event was");
     assert!(esp.st.lock().unwrap().update.is_none());
     let _ = std::fs::remove_file(path);
 }

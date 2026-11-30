@@ -1341,6 +1341,9 @@ impl Esp {
         }
         match ev {
             Some(Event::Ota { result: 0 }) => {
+                // the event carries no transfer id: should it be a late one from an earlier
+                // update, this one must not keep waiting for a gesture once the host says no
+                let _ = d.call(&Command::OtaAbort);
                 return Ok(json!({"updated": false, "reason": "cancelled on the board, or no gesture within 60 s"}));
             }
             Some(Event::Ota { result: 2 }) => {
