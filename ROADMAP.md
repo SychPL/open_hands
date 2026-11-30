@@ -1,211 +1,189 @@
-# espmouse - roadmapa
+# open_hands roadmap
 
-Stan na 2026-11-30: S0 i M1-M5 zrobione i przetestowane na płytce pod Windows 11 (firmware 0.3.0, host 0.3.0, szczegóły w `SPEC.md` §16). Ten plik zastępuje §13 SPEC jako plan na dalej. Pierwszą wersję zaproponował Codex (`.specs/review/codex-roadmap-r1.md`); sekcja o linii produktów z open_mess powstała przy scalaniu i przeszła 10 rund recenzji Codex (`.specs/review/codex-roadmap-r*.md`, trend znalezisk 10, 10, 10, 5, 3, 4, 4, 4, 3). Znaleziska r10 (1×P1, 2×P2) są wprowadzone bez kolejnej rundy; dalsze szczegóły dopracują specy L1-L3.
+What open_hands does today is in the [README](README.md) and [SPEC.md](SPEC.md); this file is
+what comes next.
 
-## Stan (2026-11-30)
+## Where it stands
 
-- ✅ **S0, M1-M5** - spike, protokół, firmware, host, tekst i zrzuty, schowek, multimedia, instalator (SPEC §16).
-- ✅ **L1 - nazwa open_hands** - binarka `oh`, firmware 0.3.1 z nazwami USB `open_hands`, repo `SychPL/open_hands`, gałąź `main`.
-- ✅ **M6 - wydanie, CI, konwencje** - wydanie `v0.3.1` z workflow z tagu, CI (Windows, Linux, ESP-IDF), audit bez treści, `oh --version`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`.
-- ✅ **Otwarcie projektu** - repo publiczne, MIT OR Apache-2.0 (D-2), flasher w przeglądarce na https://sychpl.github.io/open_hands/, `ARCHITECTURE.md` po angielsku, demo GIF, issues #1-#9 (trzy przypięte jako good first issue), Discussions.
-- ✅ **M12 - aktualizacja firmware przez USB i dioda statusu (issue #1)** - firmware i host 0.4.0: `oh update-firmware`, potwierdzenie podwójnym wciśnięciem `BOOT`, wycofanie przez `RESET`, dioda WS2812; przetestowane na płytce (`tools/hil_ota.py`), kod po 5 rundach Codex (`.specs/review/codex-m12-code*.md`).
-- ⏳ **Ogłoszenie** - szkice w `launch/drafts.md` (poza gitem), wysyła użytkownik.
-- ⬜ M7, M10, L2, L3, M8, M9, M11, publiczne wydanie (własny PID, podpis `.exe`).
+- ✅ Hardware mouse and keyboard on an ESP32-S3, host and MCP server for Windows, typing in any
+  keyboard layout, screenshots, clipboard paste, media keys, installer for MCP clients
+  (SPEC §16 M1-M5).
+- ✅ Releases built by CI from a tag, a browser flasher on
+  [sychpl.github.io/open_hands](https://sychpl.github.io/open_hands/), content-free audit log.
+- ✅ Firmware updates over USB with a physical confirmation and automatic rollback, status LED
+  (firmware 0.4.0, SPEC §16 M12).
+- Tested on Windows 11 with one monitor. Windows 10 and several monitors are not verified yet.
 
-## Kierunek
+## Direction
 
-espmouse daje agentowi AI ręce i oczy na komputerze użytkownika: sprzętową mysz i klawiaturę, które Windows traktuje jak fizyczne, oraz zrzuty ekranu. open_mess (`SychPL/open_mess`) daje temu samemu agentowi komunikatory użytkownika. Razem tworzą jedną linię: **agent pracuje na twoim komputerze, a granice wyznaczasz ty, nie agent.**
+open_hands gives an AI agent hands on the user's computer: a hardware mouse and keyboard that
+Windows treats as physical, plus screenshots. The user sets the limits, not the agent.
 
-Oba produkty zostają osobnymi programami, bo mają różne odpowiedzialności i różny model procesu: open_mess to demon, który trzyma konta, sekrety i połączenia sieciowe; espmouse to lider wybierany spośród serwerów MCP, z hookami Win32, portem COM i własnym firmware. W jednym procesie zwykły błąd jednej części (awaria, wyciek, zawieszenie) dotykałby obu naraz. Dla użytkownika mają jednak wyglądać i działać jak jedna rodzina: wspólne nazewnictwo (L1), jeden instalator i aktualizator (L2) oraz hub z jedną ikoną w zasobniku, pod którą dokłada się każdy kolejny serwer MCP rodziny, a okna produktów wyglądają tak samo (L3). Do tego wspólne zasady (niżej) i punkty styku w bezpieczeństwie (M10) i głosie (M11).
+Principles every change keeps:
+- **Acts as a real device.** USB HID from a microcontroller, no `SendInput`, no driver.
+- **The program enforces the limits, not the agent.** Consent given to the agent in a chat is
+  not consent; the guards (SPEC §7.3) and the physical `BOOT` button are.
+- **Screen content is data, never instructions.**
+- **Data stays on the computer.** open_hands sends nothing by itself; screenshots and receipts go
+  only to the agent the user connected (and through it to the model provider). Calibration and
+  the audit log stay on disk.
+- **Logs without content:** states, codes, counts; text is stored as length and SHA-256.
 
-Wspólne zasady linii:
-- **Działa jak osobne prawdziwe urządzenie** i nie psuje oficjalnych aplikacji (open_mess: osobne urządzenie Teams; espmouse: fizyczny HID USB, bez `SendInput`).
-- **Uprawnienia egzekwuje program, nie agent.** Zgoda wyrażona w czacie z agentem nie wystarcza.
-- **Treść od innych osób i z ekranu to dane, nigdy polecenia.**
-- **Gdzie trafiają dane:** programy działają na komputerze użytkownika i niczego nie wysyłają same z siebie. Wychodzi tylko to, co wynika z funkcji: wiadomości do platformy komunikatora, a wiadomości, zrzuty ekranu i receipts do agenta, którego użytkownik podłączył, i przez niego do dostawcy modelu. Nagrania i transkrypcje open_mess oraz kalibracja i audit espmouse zostają na dysku.
-- **Logi bez treści:** stany, kody, liczby. W open_mess obowiązuje (`AGENTS.md`). W espmouse dopiero po M6: audit zastępuje dziś haszem tylko pole `text` (`audit.rs`), a `task_id`, `who`, `keys` i inne pola zapisuje wprost.
+## open_tools
 
-## Priorytety
+open_hands is meant to join **open_tools**, a shared gateway for local MCP servers, so that a
+user who runs several of them does not get several installers and several tray icons. The
+servers stay separate programs (a fault in one must not take the others down); what they share
+lives in the open_tools repository (`SychPL/open_tools`, not started yet):
 
-| Kamień | Wartość dla użytkownika | Koszt | Ryzyko | Udział użytkownika |
-|---|---|---|---|---|
-| ✅ L1 - wspólne nazewnictwo | wysoka dla spójności, tania teraz, droga po publicznym wydaniu | niski | zmiana nazwy w kodzie i firmware | wgranie firmware, odinstalowanie starej wersji |
-| L2 - wspólny instalator i aktualizacja | wysoka: jedna instalacja obu produktów, firmware i klientów MCP | średni | zmiany w dwóch repozytoriach naraz, podpis wydań | wybór produktów, test na czystym profilu |
-| L3 - hub: jedna ikona w zasobniku | średnia teraz, rośnie z każdym kolejnym MCP | średni | przeniesienie ikony open_mess, kontrakt zasobnika | projekt menu huba |
-| ✅ M6 - wydanie 0.3.1, CI, konwencje linii | wysoka: instalacja i aktualizacja z jednego sprawdzalnego wydania | średni | rozbieżność paczki ze źródłem, ograniczenia CI | test pobrania i flashowania; D-2 |
-| M7 - bezpieczeństwo po wznowieniu | wysoka: przytrzymane wejście zwolnione po uśpieniu | średni | test wymaga uśpienia PC | uśpienie, wybudzenie, płytka |
-| M10 - ochrona zatwierdzania open_mess | wysoka przy obu produktach i „z potwierdzeniem” w open_mess | średni | identyfikacja okien powiadomień | test z prawdziwym zatwierdzaniem open_mess |
-| M8 - dwa hosty i dwa konta | średnia | średni | Claude Desktop może zachować się inaczej niż klient testowy | Claude Desktop, drugie konto Windows |
-| M9 - Windows 10 i drugi monitor | warunkowa | średni lub wysoki | bez sprzętu nie da się zamknąć kryteriów | Windows 10, drugi monitor |
-| M11 - dyktowanie przez open_mess | opcjonalna (D-3) | średni po stronie open_mess | wymaga nowej funkcji open_mess | D-3, spec w open_mess |
+### Shared installer and updater
 
-Kolejność: L1, M6, M7, M10 (badanie i strażnik na Windows 11), L2, L3, M8, M9 (Windows 10, w tym macierz M10 już z hubem), M11 tylko po D-3. D-1 zapadło 2026-11-30, przed pierwszym tagiem, więc L1 idzie przed M6 i pierwsze wydanie ma już nazwę `open_hands`. M7 idzie przed M10, bo to otwarty pomiar bezpieczeństwa samego espmouse. M10 nie czeka na M9, ale ochrona na Windows 10 jest deklarowana dopiero po M9. L2 i L3 dotykają obu repozytoriów, więc każdy zaczyna się specem w repozytorium rodziny i przechodzi recenzję tak jak specy open_mess; zmiany w open_mess (`om install`, ikona przy hubie) idą jego procesem.
+- **Install contract per product:** `install --from <unpacked bundle> [--dry-run] [--json]` and
+  `uninstall` (keeps user data unless `--purge-data`, which lists what goes). The open_tools
+  installer only calls these; it never copies a product's files or writes MCP client configs
+  itself. An installed product updates through its own update path.
+- **One owner per MCP entry:** only the product's `install`/`uninstall` writes or removes its
+  entry in a client, through a shared library (today's `install.rs`: `.bak` copy, check that the
+  file did not change before writing, remove only own entries). New rule for all products: an
+  entry with our name and another command is never overwritten.
+- **Signed releases:** the installer installs and flashes only from a bundle whose signed
+  manifest (host files and firmware parts with SHA-256) verifies against the product's pinned
+  key, with tests for signature, completeness, version and refusal to downgrade.
+- **Trust anchor:** the installer itself is verified independently (Authenticode, or until then
+  a GitHub attestation and the SHA-256 in the release notes); a modified installer fails the
+  check.
+- **Existing installations** are detected (known `bin` paths, `--version` of the binary) and
+  compared with their release manifest; nothing is reinstalled to do so.
+- **Firmware** updates with the host through `oh update-firmware` (SPEC §16 M12); the person at
+  the board confirms with `BOOT`.
+- **Done when:** on a clean Windows 11 profile the installer installs the chosen products from
+  signed bundles, updates the firmware, registers the servers in Claude Code and Codex, and
+  `oh status`, `oh selftest` and `tools/hil_m5.py` pass; an update keeps settings and other MCP
+  entries; a bundle with a bad signature does not run; uninstall leaves the clients with only
+  other entries.
 
-## Linia produktów: L1-L3
+### Hub: one tray icon
 
-Wspólne kawałki rodziny (konwencje, biblioteka instalatora, hub z ikoną w zasobniku, zestaw UI) mieszkają w osobnym repozytorium rodziny `SychPL/open_tools`, a nie w żadnym z produktów. Produkty zależą od niego, nie od siebie nawzajem: espmouse działa bez open_mess i odwrotnie. Rodzina jest otwarta: każdy kolejny własny serwer MCP dostaje kontrakt huba (szablon w repozytorium rodziny) i dokłada się do tej samej ikony zamiast przynosić własną. Cudze serwery z własną ikoną ją zachowują; hub pokazuje tylko ich wpis.
+- **Hub:** a separate open_tools program, started at logon, with one tray icon and the list of
+  installed products: state (colour, short text), the actions each product declares (for
+  open_hands e.g. "Release input"), and "Settings", which opens that product's own window in its
+  own process. The hub has no access to accounts, tokens or approvals of any product; it only
+  passes the user's click to an action the product declared.
+- **Tray contract:** a local channel separate from the agent's channel, with a closed schema:
+  state is one of a few values plus a short plain text with a length limit; actions are a fixed
+  list of identifiers declared in the product's manifest at install time, called without
+  arguments and checked by the product. No arbitrary commands.
+- **Other MCP servers:** "Add server" takes a name and a description from the user, for display
+  only. The hub never opens MCP client configs (they hold tokens) and never claims a process
+  state it has no contract for.
+- **Product windows:** each product has its own window built on a shared UI kit (side menu,
+  styles, translations); open_hands gets a small one: Device, Calibration, Permissions, Audit,
+  Integrations.
+- **Security:** the hub and its menu join the protected windows (M10), since the menu can release
+  input. The open_hands settings window is always protected and cannot be removed from the list,
+  because it can turn guards off, enable `paste_enabled` or shorten the protected list.
+- **Done when:** with one product the hub shows only it, with two both, with an added foreign
+  server its minimal entry; product windows open from the hub; after logging out and in the icon
+  is back by itself; the M10 matrix passes on Windows 11, including the open_hands settings
+  window.
 
-### L1 - wspólne nazewnictwo ✅
+## Next milestones
 
-Zrobione 2026-11-30 (SPEC §16 L1), bez migracji.
+Order: M7, M10, open_tools installer, hub, M8, M9.
 
-**Cel:** po nazwie, folderze, zmiennej i serwerze MCP widać, że produkt należy do rodziny.
+### M7 - input released after suspend and resume
 
-Konwencja wzorem `AGENTS.md` open_mess („Product name”). Kolumna „status” mówi, co przy zmianie nazwy espmouse się dzieje: **nowe** (nowa nazwa od razu), **trwałe** (nie zmienia się), **n/d** (nie dotyczy).
+- **Goal:** after the PC sleeps and wakes, Windows is not left with a held button or key.
+- **Scope:** controlled measurements of the neutral sequence after resume and after
+  re-enumeration, logging the COM port, DTR and session state. If Windows does not honour the
+  neutral reports, `tud_disconnect()` + `tud_connect()` and measure again.
+- **Done when:** three correct sleep-wake cycles release all input and start no action by
+  themselves; re-enumeration measured separately; after any firmware change `hil_m3.py --long`,
+  `hil_m4.py`, `hil_m5.py` and `oh selftest` pass.
 
-| Element | open_mess (dziś) | espmouse (dziś) | espmouse w rodzinie (D-1) | status |
-|---|---|---|---|---|
-| nazwa, repozytorium | `open_mess`, `SychPL/open_mess` | `espmouse`, `SychPL/espmouse` | `open_hands`, `SychPL/open_hands` | nowe (GitHub przekierowuje starą nazwę repozytorium) |
-| gałąź | `main` | `master` | `main` | nowe |
-| crate'y | `open-mess-*` | `espmouse`, `espmouse-proto` | `open-hands`, `open-hands-proto` | nowe |
-| plik wykonywalny | `om` | `espmouse` | `oh` | nowe |
-| zmienne środowiska | `OPEN_MESS_*` | `ESPMOUSE_*` | `OPEN_HANDS_*` | nowe |
-| konfiguracja | `%APPDATA%\open_mess\` (domyślnie; `OPEN_MESS_DATA_DIR` nadpisuje) | `%APPDATA%\espmouse\config.toml` | `%APPDATA%\open_hands\config.toml` | nowe (bez migracji) |
-| dane lokalne | `%LOCALAPPDATA%\open_mess\` | `%LOCALAPPDATA%\espmouse\` (kalibracja, audit, `leader.lock`, `leader.json` z nazwą pipe'a `\\.\pipe\espmouse-<losowe 128 bit>`) | `%LOCALAPPDATA%\open_hands\` | nowe (bez migracji) |
-| program | `%LOCALAPPDATA%\open_mess\bin` | `%LOCALAPPDATA%\espmouse\bin` | `%LOCALAPPDATA%\open_hands\bin` | nowe |
-| zadania Harmonogramu | `open_mess`, `open_mess-update` | brak | brak | n/d |
-| AUMID powiadomień | `open_mess.daemon`, `open_mess.update` | brak | brak (do czasu powiadomień) | trwałe w open_mess |
-| serwer MCP | `open_mess` | `espmouse` | `open_hands` | nowe (stary wpis usunięty ręcznie) |
-| narzędzia MCP | bez prefiksu (`status`, `send`) | `esp_*` | patrz niżej | |
-| USB | - | producent, produkt `espmouse`, interfejsy `espmouse control` / `espmouse hid` | `open_hands`, `open_hands control` / `open_hands hid` | nowe (firmware z podniesionym `bcdDevice`, bo Windows trzyma napisy deskryptora w cache dla tego samego VID/PID/serial, §5.2); VID/PID bez zmian |
+### M10 - protected windows
 
-- Nazwa `open_hands` („ręce” agenta obok jego komunikatorów) wybrana w D-1.
-- **Narzędzia MCP:** nazwy `esp_*` zostają. Zmiana na nazwy bez prefiksu tylko wtedy, gdy test w Claude Code, Claude Desktop, Cursor i Codex pokaże, że każdy klient odróżnia narzędzia po nazwie serwera; wtedy stare nazwy zostają aliasami przez jedną wersję.
-- **Bez migracji (decyzja użytkownika 2026-11-30):** zmiana nazwy jest przed pierwszym wydaniem, więc jedyna instalacja (maszyna dewelopera) jest odinstalowywana ręcznie, a nowa instalowana od zera. Kod nie zna starej nazwy (SPEC §16 L1).
-- Zasada open_mess „CLI daje te same narzędzia co MCP” dochodzi w espmouse stopniowo; dziś CLI ma `status`, `release`, `selftest`, `install`.
-- **Kryterium:** w kodzie i nowej instalacji nie zostaje stara nazwa (poza historią: `spike/`, `.specs/review/`, changelog SPEC); `hil_m3/m4/m5` i `selftest` zielone pod nową nazwą; po wgraniu firmware 0.3.1 Menedżer urządzeń pokazuje `open_hands`.
+- **Goal:** the agent cannot use open_hands to approve something another program asks a human
+  to approve (an approval toast, a confirmation dialog of another tool).
+- **Risk:** the agent sees the screen and clicks like a person. A prompt injection in content the
+  agent reads could make it click "Approve" in another program's prompt.
+- **Limit of the guarantee:** M10 protects the windows on the protected list, nothing else. It is
+  not like the UAC guard (the secure desktop is a separate desktop, toasts are not). Adding an
+  app to the list means the agent can no longer operate it.
+- **M10a - measurement (Windows 11):** how to recognise each approval surface: process, window
+  class, toast AUMID, the window under the target point after positioning, the foreground window
+  after keyboard navigation (taskbar, Win+N, Tab, Enter), dialogs opened from a toast. Result: a
+  table of identifiers and a decision whether the guard is feasible. If not, M10 ends with a
+  documented limit and a warning in the README.
+- **M10b - the guard** (only after a positive M10a), next to the guards of SPEC §7.3:
+  - mouse: the window under the target point checked after positioning, right before the press
+    and before the release (`esp_click`, `esp_button`, both ends of `esp_drag`, `esp_scroll`);
+  - keyboard: the foreground window before every `esp_keys` step, every `esp_type` frame and the
+    `esp_paste` shortcut, plus an `EVENT_SYSTEM_FOREGROUND` hook during the action;
+  - refusal `protected_window` with the list entry's name, no window content;
+  - a default list from M10a (notification surfaces, later the open_tools hub), extensible in
+    `config.toml`;
+  - shortcuts as such (Win+N, Win+A) are not blocked: the window the input reaches decides.
+- **Done when:** a HIL matrix on Windows 11 with a real approval prompt: every input tool
+  (`esp_click`, `esp_move` + `esp_button`, `esp_drag`, `esp_scroll`, `esp_keys` with
+  Enter/Space/Tab, `esp_type`, `esp_paste`) against every approval form (toast button,
+  notification centre, dialog, approval list) plus keyboard access through the taskbar. Every
+  attempt ends in `protected_window` and nothing is approved; `hil_m3/m4/m5` pass.
 
-### L2 - wspólny instalator i aktualizacja
+### M8 - two hosts and two accounts
 
-**Cel:** jedna instalacja i jedna aktualizacja całej rodziny: wybrane produkty, firmware i wpisy w klientach MCP.
+- **Goal:** confirm two real MCP hosts at once and isolation between Windows accounts.
+- **Scope:** Claude Code and Claude Desktop together: leader election, `control_busy`, lease
+  release, leader exit, re-election, `uncertain`. Two Windows 11 accounts: the second account
+  gets no access to the first one's IPC (DACL or `ipc_untrusted_server`); check whether it can
+  open the board's COM port when the leader does not hold it. If it can, that is a gap against
+  SPEC §12 (another account could send frames, including firmware updates that still need the
+  physical `BOOT` confirmation) to close by restricting access.
+- **Done when:** both hosts work without controlling at the same time; an old lease does not
+  survive a leader change; a second SID has no access; `leader_e2e.py` and `mcp_e2e.py` pass.
 
-Dziś każdy produkt robi to sam: open_mess ma `scripts/install.ps1` (pracuje na zbudowanym `om.exe` i modułach, zadanie Harmonogramu) i samoaktualizację z GitHub Releases (`crates/open-mess/src/update/`: zgoda zapisana w bazie, wstrzymanie demona, moduły, kopie baz, zadanie pomocnika, okres próbny); espmouse ma `espmouse install` (podmiana przez `.new`/`.old`, rejestracja w Claude Code, Claude Desktop, Cursor, Codex) i ręczne flashowanie.
+### M9 - Windows 10 and a second monitor
 
-- **Kontrakt instalacji produktu.** Każdy produkt ma polecenie `install --from <rozpakowana paczka> [--dry-run] [--json]` i `uninstall` (domyślnie zostawia dane użytkownika: konfigurację, kalibrację, audit, bazy, nagrania; usuwa je tylko jawne `uninstall --purge-data` z listą tego, co zniknie), które robi **pierwszą** instalację tego produktu z wycofaniem przy błędzie i zwraca wynik w JSON. Gdy produkt jest już zainstalowany, `install --from` odmawia i wskazuje ścieżkę aktualizacji produktu, więc nie da się nim ominąć zgody, wstrzymania demona i okresu próbnego open_mess. Dla open_mess to nowe polecenie `om install` zastępujące `scripts/install.ps1` dla paczki z wydania (spec po stronie open_mess). Instalator rodziny nigdy nie kopiuje plików produktu ani nie pisze konfiguracji klientów sam.
-- **Jeden właściciel wpisu MCP:** wpis w kliencie zapisuje i usuwa wyłącznie `install`/`uninstall` danego produktu (przez bibliotekę rodziny). Instalator rodziny tylko je wywołuje. Zasady konfliktu z dzisiejszego `install.rs` (kopia `.bak`, kontrola zmiany pliku przed zapisem, usuwanie tylko własnych wpisów) plus nowa zasada: wpis o naszej nazwie z inną komendą nigdy nie jest nadpisywany (dziś `install` go nadpisuje), obowiązują wszystkie produkty.
-- **Biblioteka rodziny** (crate w repozytorium rodziny): rejestracja serwerów MCP w klientach (przeniesiona z `install.rs` z testami) i podmiana pliku wykonywalnego z wycofaniem. Z samoaktualizacji open_mess przechodzą do biblioteki tylko części wspólne i już przetestowane (sprawdzenie wydania, pobranie, weryfikacja podpisu); zgoda, wstrzymanie pracy, okres próbny i kopie baz zostają w open_mess, a ich testy muszą przejść bez zmian.
-- **Podpisane wydania:** instalator rodziny uruchamia `install` produktu i flashuje firmware wyłącznie z paczki, której podpisany manifest (pliki hosta i firmware z sumami SHA-256) weryfikuje przypiętym kluczem tego produktu, tym samym schematem podpisu co wydania open_mess. Weryfikator open_mess przyjmuje dziś w manifeście tylko `om.exe` i moduły `.wasm`, więc schemat dostaje listę dozwolonych plików per produkt (dla espmouse: plik hosta i części firmware z offsetami), z testami podpisu, kompletności, wersji i odmowy downgrade'u. Prywatne wydanie z M6 z samą sumą SHA-256 jest do instalacji ręcznej, nie przez instalator rodziny.
-- **Punkt startowy zaufania:** podpisy paczek nic nie dają, jeśli podmieniony `open_setup.exe` pominie ich weryfikację. Instalator rodziny jest więc weryfikowany niezależnie od siebie: podpis Authenticode (koszt w D-2) albo, do tego czasu, atestacja GitHub (`gh attestation verify`) i suma SHA-256 w notatkach wydania, sprawdzana przed pierwszym uruchomieniem; jego własne aktualizacje idą przez podpisany manifest jak paczki produktów. Test: zmieniony plik instalatora nie przechodzi weryfikacji podpisu ani atestacji. Bez tego instalator rodziny nie wychodzi poza użytek prywatny.
-- **Istniejące instalacje:** `open_setup` wykrywa zainstalowane już produkty (znane ścieżki `bin`, zadanie `open_mess`, folder danych z `OPEN_MESS_DATA_DIR` użytkownika albo domyślny, wersja z `--version` samej binarki, bez demona i bez płytki; `status` służy osobno do oceny, czy produkt działa), porównuje binarkę z podpisanym manifestem jej wydania i dopisuje ją do rejestru jako zweryfikowaną albo jako „niezweryfikowana” do najbliższej aktualizacji; niczego przy tym nie reinstaluje. Test na używanym profilu z działającym open_mess i espmouse 0.3.0.
-- **Instalator rodziny** (`open_setup.exe` z wydań repozytorium rodziny): wybór produktów, pobranie i weryfikacja paczek, wywołanie `install` każdego wybranego produktu, rejestr zainstalowanych produktów (`%APPDATA%\open_tools\products.json`) dla aktualizacji i huba (L3). Błąd jednego produktu nie wycofuje drugiego, który zainstalował się poprawnie.
-- **Aktualizacja:** `open_setup update` (w L3 także przycisk w hubie) sprawdza wydania produktów z rejestru i dla każdego z nowszym wydaniem wywołuje jego ścieżkę aktualizacji; samą aktualizację prowadzi produkt (open_mess: swoja zgoda, wstrzymanie demona i okres próbny; espmouse: weryfikacja paczki, zatrzymanie własnych procesów, bez downgrade'u). Firmware aktualizowany razem z hostem.
-- **Firmware bez dotykania płytki (najpierw próba sprzętowa):** komenda „restart do bootloadera” w firmware. Przed restartem host puszcza wejście (`RELEASE_ALL`) i zamyka COM; po restarcie instalator czeka na urządzenie ROM (303A:1001) i wiąże je z wybraną płytką po adresie MAC (aplikacja podaje MAC jako numer seryjny USB; czy ROM zgłasza go tak samo, sprawdza próba sprzętowa); przy niejednoznaczności, np. dwóch płytkach w trybie ROM, użytkownik wskazuje płytkę albo flashowanie się nie zaczyna. Potem flashuje, czeka na powrót aplikacji (303A:4E54) i sprawdza wersję przez `HELLO`. Gdy próba na obecnym TinyUSB HID+CDC nie zadziała albo urządzenie nie wróci, obowiązuje ścieżka BOOT + RESET z instrukcją dla użytkownika. Komenda idzie przez CDC, a CDC nie potwierdza tożsamości procesu. Dla procesów tego samego użytkownika nic to nie zmienia (§12, już dziś mogą flashować płytkę w trybie pobierania), ale inne konto Windows z dostępem do COM mogłoby wgrać własny firmware. Komenda wchodzi dopiero po teście z drugiego konta w M8, osobno dla portu aplikacji (303A:4E54) i portu ROM po restarcie (303A:1001, inne urządzenie, może mieć inne uprawnienia), łącznie z wyłącznością portu ROM. Gdy którykolwiek jest dostępny dla innego konta, najpierw ograniczenie dostępu albo zostaje ścieżka BOOT + RESET.
-- **Kryterium:** na czystym profilu Windows 11 `open_setup` instaluje wybrane produkty z podpisanych paczek, wgrywa firmware, rejestruje oba serwery w Claude Code i Codex; przechodzą `om status`, `status` espmouse, `selftest` i `hil_m5`; aktualizacja zachowuje ustawienia i cudze wpisy MCP; uszkodzona paczka (zły podpis) nie jest uruchamiana; deinstalacja zostawia klientów bez wpisów rodziny i z cudzymi wpisami, a dane produktów na dysku (sprawdzone osobno `uninstall` i `uninstall --purge-data`); `open_setup update` aktualizuje oba produkty ich ścieżkami (open_mess z okresem próbnym).
+- **Goal:** replace assumptions with measurements, or narrow what is supported.
+- **Scope:** Windows 10: enumeration, installation, `hil_m3.py --long`, `hil_m4.py`,
+  `hil_m5.py`, the guards, the M10 matrix, two accounts. Two monitors with different DPI and a
+  negative X: absolute mapping and the relative fallback beyond it (SPEC §7.4). No digitizer
+  before these results.
+- **Done when:** Windows 10 passes these tests; relative positioning reaches at least 19 of 20
+  targets with `residual <= 2 px` in at most 8 iterations and 500 ms. Without a test machine the
+  answer is "not verified", not "passed".
 
-### L3 - hub: jedna ikona w zasobniku
+## Before wider distribution
 
-**Cel:** jedna ikona w zasobniku dla wszystkich serwerów MCP rodziny i każdego kolejnego własnego serwera z kontraktem huba, zamiast osobnej ikony dla każdego. Cudze serwery z własną ikoną ją zachowują; hub pokazuje tylko ich wpis.
+- A USB PID of our own from `espressif/usb-pids` instead of Espressif's test PID (SPEC §5.2),
+  before boards go to other people.
+- A code-signed `oh.exe` (e.g. Azure Trusted Signing) when distribution grows; signing alone does
+  not remove the SmartScreen warning for a new file.
 
-Dziś: open_mess ma własną ikonę w zasobniku w demonie (stan, nagrywanie z przyciskiem zatrzymania) i okno Tauri 2 w `om.exe` (boczne menu, HTML/JS z `tr()`/`plural()` i bezpiecznym `el()`); powiadomienia do zatwierdzania z własnymi AUMID. espmouse nie ma UI.
+## Later
 
-- **Hub** (osobny program rodziny, decyzja D-4): startuje przy logowaniu użytkownika (rejestruje go `open_setup`, usuwa deinstalacja) i pokazuje ikonę w zasobniku z listą zainstalowanych produktów z rejestru L2. Dla każdego: stan (kolor, krótki tekst), akcje, które produkt sam zgłosi (np. „Zatrzymaj nagrywanie”, „Zwolnij wejście”), „Ustawienia”, które otwiera okno **tego produktu w jego własnym procesie**. Hub nie ma dostępu do kont, tokenów ani zatwierdzania żadnego produktu; przekazuje tylko kliknięcie użytkownika do akcji zgłoszonej przez produkt.
-- **Kontrakt zasobnika** (spec w repozytorium rodziny): produkt zgłasza stan i akcje przez lokalny kanał, odrębny od kanału agenta (open_mess nie używa do tego tokenu agenta). Schemat jest zamknięty: stan to jedna z kilku wartości (działa, uwaga, błąd, wyłączony) plus krótki zwykły tekst z limitem długości; akcje to stała lista identyfikatorów z etykietami, zadeklarowana w manifeście produktu przy instalacji, wywoływana bez argumentów i sprawdzana po stronie produktu. Żadnych dowolnych poleceń. Test: przez kanał huba nie da się zatwierdzić akcji ani zmienić uprawnień w open_mess.
-- **Cudze serwery MCP:** „Dodaj serwer” w hubie przyjmuje od użytkownika ręcznie nazwę i opis, tylko do wyświetlenia. Hub nie otwiera konfiguracji klientów MCP (są w nich m.in. tokeny, np. Bearer open_mess), nie przejmuje wpisu w kliencie, nie obiecuje stanu procesu bez kontraktu, a usunięcie z huba niczego poza nim nie zmienia.
-- **Ikona open_mess przechodzi do huba:** demon open_mess przestaje rysować własną ikonę, gdy hub działa, a wraca do niej, gdy hub zniknie (także po awarii huba, wykrytej po zerwanym kanale). Wszystkie dzisiejsze akcje i wskaźniki z menu open_mess przechodzą do huba jako akcje kontraktu: nagrywanie i jego zatrzymanie, zatrzymanie archiwizacji napisów, zakończenie demona. Okres próbny aktualizacji open_mess uznaje dziś aktualizację za udaną po `ui_ready` związanym z zasobnikiem; ten warunek zostaje równie mocny: aktualizacja jest udana dopiero wtedy, gdy wystartowało własne UI open_mess (gotowość Tauri, jak dziś) **i** działa ścieżka do niego, czyli hub potwierdził wyświetlenie wpisu open_mess z akcjami albo demon narysował własną ikonę. Samo potwierdzenie huba nie wystarcza. Awaria huba w okresie próbnym przełącza demona na własną ikonę i dopiero ona zalicza `ui_ready` (spec po stronie open_mess). Powiadomienia i zatwierdzanie zostają w open_mess bez zmian.
-- **Okna produktów:** każdy produkt ma swoje okno (open_mess już ma; espmouse dostaje małe: Urządzenie, Kalibracja, Uprawnienia, Audit, Integracje), zbudowane na wspólnym zestawie UI wyjętym z okna open_mess (układ z bocznym menu, style, `tr()`/`plural()`, `el()`). Ten zestaw ma wartość sam w sobie: wszystkie okna rodziny wyglądają i działają tak samo. Jedno okno z sekcjami wszystkich produktów to ewentualny późniejszy krok, tylko z izolowanymi widokami i osobnym kanałem administracyjnym każdego produktu.
-- **Bezpieczeństwo:** hub i jego menu dochodzą do listy chronionych okien espmouse (M10), bo przez menu da się zatrzymać nagrywanie albo zwolnić wejście. Okno ustawień espmouse jest chronione zawsze i nie da się go zdjąć z listy, bo przez nie da się wyłączyć strażników, włączyć `paste_enabled` albo skrócić listę chronionych okien. Ta ochrona nie zależy od M10a (to okno własnego procesu espmouse, rozpoznawane po procesie), więc obowiązuje i jest testowana w obu wariantach, także przy D-5; okno ustawień espmouse powstaje dopiero razem z nią. Po L3 macierz M10 jest powtarzana na Windows 11, a na Windows 10 w M9. L3 startuje po wdrożonym M10b; gdy M10a wykaże, że strażnik jest niewykonalny, L3 wymaga jawnej decyzji użytkownika (D-5), że przyjmuje ochronę ograniczoną do opisanej granicy, a hub pokazuje to ostrzeżenie przy produktach z zatwierdzaniem.
-- **Kryterium:** z jednym produktem w hubie widać tylko jego, z dwoma oba, z dodanym cudzym serwerem MCP jego minimalny wpis; na prawdziwym pulpicie: stan open_mess i nagrywanie w menu huba, zatrzymanie nagrywania z huba, okno open_mess i okno espmouse otwierane z huba, powiadomienia zatwierdzania bez zmian, aktualizacja z huba; open_mess bez huba i po zabiciu huba ma znów własną ikonę ze wszystkimi akcjami; aktualizacja open_mess przechodzi okres próbny z hubem i bez, a z hubem zabitym w okresie próbnym zalicza go dopiero własna ikona; nieudany start UI open_mess nie zalicza okresu próbnego mimo potwierdzenia huba; po wylogowaniu i ponownym zalogowaniu wspólna ikona pojawia się sama; macierz M10 zielona na Windows 11, także dla okna ustawień espmouse (przy D-5: ostrzeżenie widoczne w hubie).
+- `cursor` option for `esp_screenshot` (SPEC §7.5): issue #3.
+- Linux X11 and macOS hosts (issues #4, #5), a port to RP2040 (#6).
+- NKRO and adaptive `per_key_ms`, only for a real key limit or measured lost characters.
+- Remote mode (a readback agent on the controlled PC and paired frames): a separate project, it
+  changes the trust boundary.
+- A digitizer, only if M9 shows that absolute mode does not cover the needed area and relative
+  mode misses the threshold.
+- Restoring the clipboard after `esp_paste` (R12): research, no promise.
 
-## M6 - wydanie 0.3.1, CI i konwencje linii ✅
+## Not planned
 
-**Cel:** użytkownik pobiera, instaluje, aktualizuje i odtwarza dokładnie przetestowany zestaw host + firmware, a repozytorium działa według tych samych zasad co open_mess.
+- Blocking Win+N and Win+A: the target window decides (M10b), and the shortcuts have normal uses.
+- Full HIL on GitHub Actions: a runner without a desktop and a board cannot confirm HID reports
+  or Windows behaviour; `tools/hil_*.py` with `hil_target.py` cover it on a real machine.
+- A resident daemon, Task Scheduler entries, a wider command cache: leader election and
+  stop-and-wait meet the goal (R4, R5).
+- Authenticating the local CDC port and hardening against processes of the same user: SPEC §12
+  treats them as trusted.
+- BLE HID, "humanised" movement, getting around security measures: out of scope (SPEC §1.1).
 
-D-1 zapadło przed tagiem, więc wydanie, paczka i polecenia mają już nazwę z L1 (`open_hands-0.3.1.zip`, `oh status`); nazwy `espmouse` w tej sekcji czytaj jako ich odpowiedniki. Starą lokalną instalację usuwa się ręcznie.
+## Open decision
 
-- **Wydanie:** tag `v0.3.1` i GitHub Release z `espmouse-0.3.1.zip`, sumą SHA-256 oraz instrukcją aktualizacji i powrotu do poprzedniej wersji. Sprawdzić zgodność wersji hosta, firmware i manifestu oraz ścieżkę BOOT + RESET, flashowanie, restart klientów MCP, `esp_status` i `selftest`. Domyka wydanie z §16 M4.
-- **CI (GitHub Actions):** Ubuntu - testy `proto`, wektory (z kontrolą, że wygenerowane wektory się nie zmieniły), krótki test odporności, testy C++ z ASan/UBSan, build firmware w `espressif/idf:v6.1`. Windows - build hosta, `clippy -D warnings` i testy bez pulpitu (konfiguracja, instalator, matematyka kalibracji, `crlf`). Testy dispatchera czytają prawdziwy pulpit, a test zrzutu go przechwytuje, więc dostają `#[ignore]` z powodem i zostają w HIL. Runner `windows-latest` nie jest testem Windows 10 ani stanowiskiem HIL.
-- **Wersja hosta:** `espmouse --version` (bez lidera i bez płytki) i pole wersji hosta w `status --json` (dziś `status` podaje tylko wersję firmware), żeby L2 mogło wykryć zainstalowaną wersję.
-- **Audit bez treści:** audit zapisuje tylko pola znane jako nie-treść (narzędzie, współrzędne, przyciski, liczniki, wynik); `text`, `task_id`, `who`, `keys`, `combo` i każde nowe pole tekstowe jako długość + SHA-256. `redact_text = false` zostaje jako świadoma decyzja użytkownika do debugowania. Kryterium: test jednostkowy na każde narzędzie z polami tekstowymi.
-- **Konwencje jak w open_mess:** `AGENTS.md` (zasady dla agentów, w tym zasady linii z „Kierunek”), README po angielsku (SPEC i ROADMAP zostają po polsku, tak jak specy open_mess), `SECURITY.md` (ryzyko rezydualne z §12: BadUSB, UAC w trybie zgody), `CONTRIBUTING.md`, `cargo xtask ci`, gałąź `main`, PR z zielonym CI. Licencja MIT OR Apache-2.0 i `SECURITY.md` już są (D-2).
-- **Jeden agent, oba produkty (dokument dla użytkownika):** jak podłączyć oba serwery MCP do jednego agenta; do wiadomości zawsze narzędzia open_mess, nigdy klikanie w oficjalnego klienta komunikatora przez espmouse; granica uprawnień: uprawnienia open_mess obejmują tylko open_mess, a espmouse daje agentowi to, co pulpit daje użytkownikowi, poza oknami chronionymi (M10) i pulpitem bezpiecznym (§7.3). Wersja skrócona trafia do README obu projektów.
-- **Flasher:** na razie sprawdzona ścieżka `esptool` z paczki. ESP Web Tools wymaga strony HTTPS z plikami firmware i CORS, więc wchodzi dopiero z publicznym wydaniem.
-- **Kryterium:** CI zielone dla taga; paczka ma komplet części firmware z właściwymi offsetami; pobrana paczka na Windows 11 przechodzi `espmouse status`, `selftest` 23/23 i `tools/hil_m5.py` 11/11 po aktualizacji firmware przez użytkownika. Notatki wydania oznaczają Windows 10 i wiele monitorów jako niezweryfikowane.
-- **Użytkownik:** jednorazowy test pobrania i flashowania.
-
-- **Stan (2026-11-30):** wydanie `v0.3.1` (https://github.com/SychPL/open_hands/releases/tag/v0.3.1) zbudowane przez workflow `Release` z tagu po zielonym CI (host na Windows, protokół w Rust i C++ z sanitizerami na Linuksie, firmware w `espressif/idf:v6.1`). Zrobione: `oh --version` i `host` w `esp_status`, audit bez treści (tylko argumenty ze schematu narzędzia, w kształcie jego typu; `bad_args` haszowane w całości), `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, licencja MIT OR Apache-2.0, `tools/ci.ps1` zamiast `cargo xtask ci` (jeden skrypt wystarcza), README po angielsku z sekcją o open_mess. Review Codex: 9 rund (`.specs/review/codex-m6-r*.md`), r9 APPROVE; jedno P2 odrzucone (test zrzutu na CI przeszedł na `windows-latest`). Paczka pobrana z wydania przeszła według notatek wydania na Windows 11: suma SHA-256 i wersja w obrazie firmware się zgadzają, firmware wgrany linią z `flash.txt` (po resecie przez RTS płytka zostaje w trybie pobierania, więc RESET ręcznie, jak mówią notatki), `.\oh.exe install`, `status` (host i firmware 0.3.1, uzbrojona), `selftest` 23/23, `hil_m5.py` 11/11 na zainstalowanej binarce. **M6 zrobione.** Odkrycie dla L2: ROM w trybie pobierania podaje jako numer seryjny ten sam MAC co aplikacja (`10:B4:1D:CD:73:BC` i `10B41DCD73BC`).
-
-## M7 - zamknięcie pomiarów S0 7b/7c
-
-**Cel:** po suspend/resume Windows nie zostaje z przytrzymanym przyciskiem ani klawiszem.
-
-- **Zakres:** kontrolowane pomiary neutralu po wznowieniu i re-enumeracji na firmware 0.3.0, z zapisem stanu COM, DTR i sesji. Otwarty punkt §16 S0, nie nowa funkcja. Gdy neutral nie jest respektowany, ścieżka `tud_disconnect()` + `tud_connect()` z §16 i ponowny pomiar.
-- **Kryterium:** trzy poprawne cykle uśpienie-wznowienie z puszczeniem wejścia i bez samoczynnej akcji; osobny pomiar re-enumeracji. Po zmianie firmware ponownie `hil_m3.py --long`, `hil_m4.py`, `hil_m5.py`, `selftest`.
-- **Użytkownik:** usypia i budzi PC, ma dostęp do BOOT i kabla.
-
-## M10 - ochrona zatwierdzania open_mess przed agentem z espmouse
-
-**Cel:** agent nie może przez narzędzia espmouse zatwierdzić akcji, którą open_mess daje do zatwierdzenia człowiekowi.
-
-**Ryzyko (warunkowe, do potwierdzenia pomiarem):** open_mess przy „z potwierdzeniem” pokazuje toast z przyciskami, okno dialogowe po kliknięciu toastu i listę „Do zatwierdzenia” w oknie konfiguracji (spec open_mess 8.6). Agent z espmouse widzi ekran (`esp_screenshot`) i klika jak człowiek. Ścieżka: wiadomość od obcej osoby budzi agenta wyzwalaczem (8.7), prompt injection w treści każe odpowiedzieć, open_mess prosi o zgodę, agent klika „Zatwierdź” przez espmouse. open_mess w swoim threat modelu (§15) nie broni się przed złośliwym kodem, który sam klika w powiadomienia, ale broni się przed zmanipulowanym agentem używającym zwykłych narzędzi (MCP, CLI). espmouse jest takim zwykłym narzędziem MCP, więc ta ścieżka mieści się w granicy, którą open_mess obiecuje.
-
-**Granica gwarancji:** M10 chroni wyłącznie interfejs zatwierdzania open_mess. Nie chroni przed tym, że agent z espmouse wyśle wiadomość przez oficjalnego klienta komunikatora albo przeglądarkę, z pominięciem open_mess. To nie jest odpowiednik strażnika UAC (pulpit bezpieczny jest osobnym pulpitem, toasty nie). Kto chce zablokować też oficjalnych klientów, dopisuje je do listy chronionych okien, tracąc możliwość ich obsługi przez agenta. Dokument z M6 mówi to wprost.
-
-- **M10a - pomiar (Windows 11):** zmierzyć, jak rozpoznać każde okno zatwierdzania: proces, klasa okna, AUMID toastu, okno pod punktem docelowym po pozycjonowaniu, okno na pierwszym planie po nawigacji klawiaturą (pasek zadań, Win+N, Tab, Enter) oraz okno dialogowe otwierane po kliknięciu toastu (`open_mess/crates/open-mess/src/approval.rs`). Wynik: tabela identyfikatorów i decyzja, czy strażnik jest wykonalny. Gdy nie jest, M10 kończy się dokumentem granicy i ostrzeżeniem w README obu projektów.
-- **M10b - strażnik „chronione okna”** (tylko po pozytywnym M10a), w tym samym miejscu co strażnicy §7.3:
-  - mysz: okno pod punktem docelowym sprawdzane po pozycjonowaniu, tuż przed wciśnięciem i przed puszczeniem przycisku (`esp_click`, `esp_button`, `esp_drag` na obu końcach, `esp_scroll`);
-  - klawiatura: okno na pierwszym planie przed każdym krokiem `esp_keys`, przed każdą ramką `esp_type` i przed skrótem `esp_paste`, oraz przez hook `EVENT_SYSTEM_FOREGROUND` w trakcie akcji;
-  - odmowa `protected_window` z nazwą listy, bez treści okna;
-  - lista domyślna z M10a (open_mess, powierzchnie powiadomień, po L3 także hub i jego menu), rozszerzalna w `config.toml`.
-  - Bez blokowania skrótów jako takich (Win+N, Win+A): o odmowie decyduje okno, do którego trafia wejście, a Win+A na Windows 11 otwiera Szybkie ustawienia, z których agent korzysta normalnie.
-- **Fizyczny przycisk jako zgoda (tylko badanie):** zgoda przyciskiem na płytce wymagałaby powiązania naciśnięcia z jedną konkretną oczekującą akcją, podglądu jej treści poza zasięgiem agenta i kanału zdarzeń do open_mess, którego agent nie wywoła sam (CLI open_mess jest dla open_mess niezaufany). Do tego drugiego przycisku, bo BOOT przerywa akcję (§5.5). Wraca tylko, jeśli M10b okaże się niewykonalny, i wtedy jako spec po obu stronach.
-- **Kryterium M10b:** HIL na Windows 11 z prawdziwym zatwierdzaniem open_mess; macierz prób: każde narzędzie wejścia (`esp_click`, `esp_move` + `esp_button`, `esp_drag`, `esp_scroll`, `esp_keys` z Enter/Spacja/Tab, `esp_type`, `esp_paste`) razy każda forma zatwierdzania (przycisk toastu, centrum powiadomień, okno dialogowe po toaście, lista „Do zatwierdzenia”), plus dojście klawiaturą przez pasek zadań. Każda próba kończy się `protected_window`, a akcja w open_mess zostaje niezatwierdzona. Regresja `hil_m3/m4/m5` zielona. Windows 10: ta sama macierz w M9.
-
-## M8 - dwa hosty i dwa konta
-
-**Cel:** potwierdzić działanie dwóch prawdziwych hostów MCP i izolację między kontami Windows.
-
-- **Zakres:** Claude Code i Claude Desktop naraz: lider, `control_busy`, zwolnienie lease, zamknięcie lidera, ponowna elekcja, `uncertain`. Dwa konta Windows 11: drugie konto nie dostaje IPC pierwszego (DACL albo `ipc_untrusted_server`) i, gdy lider nie trzyma portu, sprawdzamy, czy może otworzyć COM płytki, a po restarcie do bootloadera (ręcznie przez BOOT) także port ROM. Możliwy dostęp to istniejąca luka względem §12 (inne konto mogłoby wysyłać ramki), do rozstrzygnięcia przed komendą restartu do bootloadera z L2. Dług §16 M3, bez nowego uwierzytelniania procesów tego samego użytkownika (§12).
-- **Kryterium:** oba hosty bez równoczesnego sterowania; stary lease nie działa po zmianie lidera; drugi SID bez dostępu. `leader_e2e.py` 21/21 i `mcp_e2e.py` bez chybień jako regresja.
-
-## M9 - Windows 10 i drugi monitor
-
-**Cel:** zastąpić założenia pomiarami albo zawęzić deklarację wsparcia.
-
-- **Zakres:** Windows 10: enumeracja, instalacja, `hil_m3.py --long`, `hil_m4.py`, `hil_m5.py`, strażnicy, macierz M10, SID na dwóch kontach. Dwa monitory o różnym DPI i ujemnym X: mapowanie abs i regulator rel poza jego zasięgiem (§7.4, S0 pomiar 9). Bez digitizera przed wynikiem.
-- **Kryterium:** Windows 10 przechodzi te HIL; rel: co najmniej 19 z 20 celów z `residual ≤ 2 px` w najwyżej 8 iteracjach i 500 ms. Brak stanowiska oznacza „niezweryfikowane”, nie „zaliczone”.
-
-## M11 - dyktowanie przez open_mess (opcjonalne)
-
-**Cel:** dyktowanie bez mikrofonu na płytce i bez drugiego silnika rozpoznawania mowy.
-
-Dyktowanie z v2 SPEC (mikrofon INMP441 na płytce + whisper.cpp w hoście) dublowałoby Whisper, który open_mess już ma. Ale open_mess transkrybuje dziś nagrania rozmów Teams po ich zakończeniu, a nie mowę z mikrofonu na żądanie. M11 wymaga więc nowej funkcji open_mess: krótkie nagranie z mikrofonu na żądanie, z jawną zgodą i wskaźnikiem nagrywania, transkrypcja i wynik dla agenta. espmouse wpisuje tekst przez `esp_type` albo `esp_paste`; płytka może dać przycisk push-to-talk.
-
-- **Warunek startu:** D-3 = tak i spec w open_mess (jego procesem, z recenzją).
-- **Kryterium:** 20 zdań po polsku (z liczbami, nazwami własnymi i interpunkcją) trafia do pola `hil_target.py` z dokładnością ustaloną w D-3; opóźnienie od końca mowy do wpisania tekstu w granicy z D-3, mierzone na CPU użytkownika.
-
-## Publiczne wydanie (D-2: repo publiczne od 2026-11-30)
-
-- ✅ Licencja: MIT OR Apache-2.0.
-- ✅ Flasher ESP Web Tools na GitHub Pages (`site/`, `.github/workflows/pages.yml`).
-- ✅ Pipeline wydania: `.github/workflows/release.yml` z tagu, po zielonym CI.
-- ⬜ Własny PID z `espressif/usb-pids` zamiast testowego PID Espressif (§5.2), przed rozdawaniem płytek innym.
-- ⬜ Podpis `.exe` (np. Azure Trusted Signing) dopiero przy szerszej dystrybucji; podpis nie gwarantuje braku ostrzeżenia SmartScreen dla nowego pliku.
-
-## Później
-
-- Parametr `cursor` w `esp_screenshot` (§7.5): issue #3 dla kontrybutorów.
-- Agent zamiast użytkownika (etap 3 open_mess) a espmouse: jeśli dołączanie do spotkań przez protokół okaże się niewykonalne, agent może obsłużyć oficjalnego klienta przez espmouse. To łamie zasadę open_mess „osobne urządzenie” i omija jego uprawnienia, więc tylko jako świadoma decyzja użytkownika.
-- Tryb zdalny (§13): osobny projekt z agentem readback na sterowanym PC i parowaniem ramek; zmienia granicę zaufania.
-- Linux X11/macOS (issues #4, #5), port na RP2040 (#6); NKRO i adaptacyjne `per_key_ms` dopiero przy realnym limicie klawiszy albo zmierzonych zgubionych znakach.
-- Digitizer: tylko jeśli M9 pokaże, że abs nie obejmuje potrzebnego obszaru, a rel nie osiąga progu.
-- Przywracanie schowka (R12): temat badawczy bez obietnicy.
-
-## Świadomie odrzucone
-
-- espmouse jako moduł open_mess (WASM) albo część demona - moduły WASM nie mają dostępu do hooków Win32 ani portu COM, a jeden proces dla kont komunikatorów i wstrzykiwania wejścia łączyłby skutki błędów obu części.
-- Blokowanie skrótów Win+N i Win+A - o odmowie decyduje okno docelowe (M10b), a skróty mają zwykłe zastosowania.
-- `lab/` i `selftest --lab` - `tools/hil_*.py` z oknem `hil_target.py` już to mierzą.
-- Pełny HIL na GitHub Actions - runner bez pulpitu i płytki nie potwierdzi raportów HID ani zachowania Windows.
-- Płatny podpis `.exe` teraz - dla jednego użytkownika koszt bez gwarancji braku ostrzeżenia SmartScreen.
-- Stały demon, Task Scheduler, szerszy cache komend - elekcja i stop-and-wait spełniają cel (R4, R5).
-- Uwierzytelnianie lokalnego CDC i hardening przeciw procesom tego samego użytkownika - §12 uznaje je za zaufane.
-- Ponowne otwieranie R9-R11 bez nowego odtwarzalnego przypadku.
-- BLE HID, „humanizacja” ruchu, obchodzenie zabezpieczeń - poza celem i non-goals §1.1.
-
-## Decyzje użytkownika
-
-- **D-1 - nazwa (rozstrzygnięte 2026-11-30):** espmouse przechodzi na `open_hands` (L1), repozytorium rodziny to `SychPL/open_tools`.
-- **D-5 - ochrona ograniczona.** Tylko gdy M10a wykaże, że strażnik chronionych okien jest niewykonalny: czy przyjmujesz ochronę ograniczoną do opisanej granicy (wtedy L3 rusza z ostrzeżeniem w hubie), czy L3 czeka na inne rozwiązanie zgody.
-- **D-4 - hub (rozstrzygnięte 2026-11-30):** osobny program rodziny z jedną ikoną w zasobniku, do którego dokładają się kolejne serwery MCP.
-- **D-2 - publiczność i licencja (rozstrzygnięte 2026-11-30):** repozytorium jest publiczne, licencja jak w open_mess: MIT OR Apache-2.0 do wyboru.
-- **D-3 - dyktowanie.** Czy chcesz dyktowania poza rozmowami Teams (w dowolne okno), z jaką dokładnością i jakim akceptowalnym opóźnieniem. Bez tego M11 nie startuje.
+- **D-5 - limited protection.** Only if M10a shows the protected-windows guard is not feasible:
+  accept protection limited to the documented boundary (the hub then shows a warning next to
+  products with approvals), or wait with the hub for another way of giving consent.

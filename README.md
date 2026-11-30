@@ -10,9 +10,9 @@ An MCP server that gives an AI agent a real USB HID mouse and keyboard, built fr
 
 **Try it:** flash the firmware from your browser at **[sychpl.github.io/open_hands](https://sychpl.github.io/open_hands/)**, then run `.\oh.exe install` from the [latest release](https://github.com/SychPL/open_hands/releases/latest).
 
-**Read more:** how it works in [ARCHITECTURE.md](ARCHITECTURE.md), the full specification in [SPEC.md](SPEC.md) (in Polish), the plans in [ROADMAP.md](ROADMAP.md). Want to help? Start with the [good first issues](https://github.com/SychPL/open_hands/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and [CONTRIBUTING.md](CONTRIBUTING.md).
+**Read more:** how it works in [ARCHITECTURE.md](ARCHITECTURE.md), the full specification in [SPEC.md](SPEC.md), the plans in [ROADMAP.md](ROADMAP.md). Want to help? Start with the [good first issues](https://github.com/SychPL/open_hands/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-v1: Windows 10/11 x64, with the board plugged into the same PC the agent runs on.
+Windows 10/11 x64 (tested on Windows 11), with the board plugged into the same PC the agent runs on.
 
 ## Hardware
 
@@ -46,7 +46,7 @@ ESP32-S3-DevKitC-1 (or another S3 board with native USB, e.g. ESP32-S3-Zero). Co
 | `esp_keys` | a shortcut or a sequence of shortcuts (`ctrl+s`, `["ctrl+a", "delete"]`) |
 | `esp_type` | text through the keyboard layout of the foreground window, checked before typing |
 | `esp_paste` | text through the clipboard: any Unicode (emoji, CJK), long text in a fraction of a second; only with `paste_enabled = true` |
-| `esp_media` | mute, volume up, volume down, play/pause, next, previous, stop (firmware 0.3.0) |
+| `esp_media` | mute, volume up, volume down, play/pause, next, previous, stop |
 | `esp_screenshot` | a screenshot of a monitor or a region; its `screenshot_id` lets you click image pixels (`coords: "screenshot"`) |
 | `esp_input_status` | cursor, foreground window, keys held, Caps Lock, layout |
 | `esp_calibrate` | force a measurement of the mouse-to-screen mapping |
@@ -96,16 +96,12 @@ oh uninstall [--dry-run]    remove the open_hands entries from the clients (the 
 - A plugged-in open_hands gives every program of your account input that Windows treats as physical, also on the secure desktop. A program with access to the COM port can therefore click "Yes" in a UAC prompt in consent mode. The `secure_desktop` guard only protects against an agent that uses open_hands. On an administrator account, set UAC to "prompt for credentials" or unplug the device when you are not using it.
 - A HID keyboard plugged into someone else's computer is BadUSB by definition.
 - A receipt confirms where the cursor was and what the device sent, not the effect on screen. The agent should check the screen (`esp_screenshot`).
+- open_hands gives the agent whatever the desktop gives you, apart from what its guards refuse. Permissions of other tools do not limit it: an agent with open_hands can see and click another program's approval prompt (a toast, a confirmation dialog). Until such windows are guarded ([ROADMAP](ROADMAP.md) M10), do not give open_hands to an agent that reads untrusted content while another tool waits for your approval.
 
-## With open_mess
-
-open_hands and [open_mess](https://github.com/SychPL/open_mess) (the agent's messengers) can serve one agent at the same time. For messages, use the open_mess tools, not clicks in the official messenger client. open_mess permissions cover only open_mess: open_hands gives the agent whatever the desktop gives you, apart from what its guards refuse. In particular an agent with open_hands can see and click an open_mess approval notification ("send with confirmation"); until that is guarded (ROADMAP M10), do not give open_hands to sessions that open_mess triggers wake up.
-
-## v1 limitations
+## Limitations
 
 - `esp_type` types only characters of the current keyboard layout. No IME (CJK) and no characters composed with dead keys (e.g. `ê`). The character of a dead key alone (`~` on Polish programmer's) works. `esp_paste` pastes the rest.
 - Absolute positioning only: a point outside the range of absolute reports gives `out_of_bounds`.
-- Caps Lock: with firmware older than 0.2.0 the host does not know whether Windows has sent the LED state yet. `esp_media` needs firmware 0.3.0.
 
 ## Development
 
@@ -118,4 +114,4 @@ open_hands and [open_mess](https://github.com/SychPL/open_mess) (the agent's mes
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Security reports: [SECURITY.md](SECURITY.md).
 
-open_hands is an independent project, part of the open_* family with [open_mess](https://github.com/SychPL/open_mess). It is not affiliated with or endorsed by Espressif, Microsoft or Anthropic. The USB VID/PID (303A:4E54) is from Espressif's range for prototypes; a release for other people's devices needs its own PID.
+open_hands is an independent project. It is meant to join open_tools, a shared gateway for local MCP servers with one installer and one tray icon ([ROADMAP](ROADMAP.md)). It is not affiliated with or endorsed by Espressif, Microsoft or Anthropic. The USB VID/PID (303A:4E54) is from Espressif's range for prototypes; a release for other people's devices needs its own PID.

@@ -24,7 +24,7 @@ typed text that contain your own data; redact them.
 
 ## Out of scope
 
-The threat model is in [SPEC.md](SPEC.md), section 12 (in Polish). In short:
+The threat model is in [SPEC.md](SPEC.md), section 12. In short:
 
 - Other processes of the same Windows user: they are trusted. They can open the COM port and send
   input directly, which is the residual risk described in the README.

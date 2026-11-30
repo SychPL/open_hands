@@ -24,7 +24,7 @@ constexpr uint16_t kBcd = 0x0102;  // bump on every descriptor change (Windows c
 
 enum : uint8_t { RID_ABS = 1, RID_REL = 2, RID_KBD = 3, RID_CONSUMER = 4 };
 
-// Same layout as the S0 spike, variant A (measured on Windows 11, spike/RESULTS.md).
+// The layout measured on Windows 11 (SPEC 16 S0).
 const uint8_t kReportDesc[] = {
     // ID 1: absolute pointer, X/Y only. Buttons live in ID 2 only (SPEC 5.2, D5).
     HID_USAGE_PAGE(HID_USAGE_PAGE_DESKTOP),

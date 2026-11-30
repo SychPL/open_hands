@@ -1,10 +1,10 @@
 # open_hands - instructions for agents
 
 open_hands gives an AI agent a hardware USB mouse and keyboard: ESP32-S3 firmware (`firmware/`, C++
-on ESP-IDF) plus a Windows host (`host/`, Rust) that is an MCP server and a CLI (`oh`). It is part
-of the open_* family with open_mess (`SychPL/open_mess`); the plan is `ROADMAP.md`.
+on ESP-IDF) plus a Windows host (`host/`, Rust) that is an MCP server and a CLI (`oh`). It is meant
+to join open_tools, a shared gateway for local MCP servers; the plan is `ROADMAP.md`.
 
-The specification is `SPEC.md` (in Polish): read the sections a change touches before changing
+The specification is `SPEC.md`: read the sections a change touches before changing
 anything, and §12 (threat model) and §15 (decision register) before arguing with a design choice.
 
 ## Product name
@@ -32,9 +32,9 @@ strings. The MCP tools keep the `esp_*` prefix.
 ## Specs and reviews
 
 A non-trivial change (a tool, a protocol command, anything in the guards or the installer)
-starts as a section in `SPEC.md` §16 with goal, names, steps, tests and status, reviewed by
-Codex before code (`.specs/review/`). Rejected findings go to the register in §15 with the
-reason.
+starts as a section in `SPEC.md` §16 with goal, names, steps, tests and status, and gets an
+external review (e.g. Codex) before code. Review transcripts stay out of the repository
+(`.specs/` is ignored); rejected findings go to the register in §15 with the reason.
 
 ## Commits
 
@@ -47,6 +47,9 @@ reason.
 ## Style
 
 - Plain hyphen "-" instead of an em dash, in code, comments, docs and commits.
-- Code, comments and README in English; SPEC and ROADMAP in Polish.
+- Everything in English: code, comments and every document, SPEC and ROADMAP included.
+- Docs describe the system as it is now. No project history (former names, review rounds, when
+  something changed): the commit log keeps it.
+- Do not tie the docs to other projects; the only family reference is open_tools (ROADMAP).
 - Match the surrounding code; no abstraction with one implementation, no scaffolding for later.
   The code is not formatted with `cargo fmt`; do not run it over whole files.

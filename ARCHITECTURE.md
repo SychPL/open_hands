@@ -2,8 +2,7 @@
 
 This is the map for contributors: what the parts are, how a tool call travels through them, and
 where to start for common changes. The full specification, with every limit, error code and the
-reasons behind the decisions, is [SPEC.md](SPEC.md) (in Polish; section numbers are given below
-as §n).
+reasons behind the decisions, is [SPEC.md](SPEC.md) (section numbers are given below as §n).
 
 ## The idea in one picture
 
@@ -150,7 +149,7 @@ default).
 coordinates to the screen. It calibrates (a grid of absolute moves, read back with
 `GetCursorPos`), then moves with correction and reports the residual. A click does not happen
 when the cursor misses. Positioning is absolute only today: a point outside the calibrated
-reach gives `out_of_bounds`; the relative fallback described in SPEC §7.4 is not implemented.
+reach gives `out_of_bounds`; a relative fallback for such points is planned (SPEC §7.4, ROADMAP M9).
 
 **Text (`keymap.rs`, §7.6).** `esp_type` turns the text into a sequence of key presses for the
 keyboard layout of the window in front: most characters through `VkKeyScanExW`, Tab and line

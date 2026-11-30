@@ -242,7 +242,7 @@ bool consumer(const Run& r, uint16_t usage) {
 
 bool abs_move(const Run& r, uint16_t x, uint16_t y) {
     esp_task_wdt_reset();
-    if (x == 0 && y == 0) x = 1;  // Windows ignores an absolute report of exactly (0,0) (S0, SPEC 5.6)
+    if (x == 0 && y == 0) x = 1;  // Windows ignores an absolute report of exactly (0,0) (measured, SPEC 5.6)
     return usb::send_abs(x, y, &g_cancel_gen, r.gen) == usb::Send::kOk;
 }
 

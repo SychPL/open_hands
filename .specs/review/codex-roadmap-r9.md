@@ -1,8 +1,0 @@
-Znaleziska r8 są zamknięte. Pozostały cztery problemy wpływające na kryteria migracji i aktualizacji:
-
-- **P1 | ROADMAP.md:63-66** - Stara blokada jest trzymana tylko przez działający nowy proces. Po jego zakończeniu zachowana kopia starego `espmouse.exe` może uruchomić się pierwsza z nierozpoznanego wpisu MCP i zostać liderem, wbrew kryterium L1; nie zaliczać migracji z aktywnymi wpisami wskazującymi starą kopię. Wymagać ich ręcznego rozwiązania i zawęzić gwarancję dotyczącą dowolnych kopii binarki.
-- **P1 | ROADMAP.md:82,145-146** - M8 sprawdza dostęp drugiego konta do portu aplikacji, lecz po restarcie port ROM jest innym urządzeniem i może mieć inne uprawnienia. Ten test nie wystarcza do uznania programowego flashowania za bezpieczne względem innego SID; przed włączeniem komendy sprawdzić także dostęp i wyłączność portu ROM z drugiego konta, a przy braku izolacji pozostać przy BOOT + RESET.
-- **P2 | ROADMAP.md:58,66** - L1 zmienia napisy deskryptora USB przy niezmienionych VID/PID i numerze seryjnym, ale nie wymaga podniesienia `bcdDevice`, którego wymaga SPEC.md §5.2 ze względu na cache Windows; dodać zmianę `bcdDevice` i test nazwy urządzenia po aktualizacji na używanym profilu.
-- **P2 | ROADMAP.md:79,107** - Przejęcie istniejącej instalacji opiera wersję na `status --json`: `om status` wymaga działającego demona, a obecny `espmouse status` uruchamia lidera i próbuje połączyć się z płytką. Plan nie obejmuje profilu z zatrzymanym demonem lub odłączoną płytką; odczytywać wersję hosta z binarki przez `--version`, a status wykorzystać osobno do oceny działania.
-
-VERDICT: REJECT

@@ -1,14 +1,11 @@
 # build outputs
 host/target/
 dist/
-spike/firmware/build_*/
-spike/firmware/managed_components/
-spike/firmware/*.log
 firmware/build*/
 firmware/managed_components/
 firmware/*.log
 firmware/components/protocol/test/build/
 __pycache__/
-# review transcripts (raw tool output)
-.specs/review/*.txt
-.specs/review/*.cmd
+# local working files: spec reviews, the old hardware spike
+.specs/
+spike/

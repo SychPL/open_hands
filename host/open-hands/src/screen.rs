@@ -75,7 +75,7 @@ pub fn reachable(x0: i32, x1: i32, y0: i32, y1: i32, desk: Rect) -> Rect {
 mod tests {
     use super::*;
 
-    /// What Windows does for one monitor (S0): px = floor(hid * W / 32768).
+    /// What Windows does for one monitor (measured, SPEC 16 S0): px = floor(hid * W / 32768).
     fn os(hid: u16, w: i32) -> i32 {
         (hid as i64 * w as i64 / 32768) as i32
     }

@@ -15,7 +15,7 @@ public issue.
 
 ## Changes
 
-- Read the part of [SPEC.md](SPEC.md) (in Polish) that your change touches. A change to a tool,
+- Read the part of [SPEC.md](SPEC.md) that your change touches. A change to a tool,
   the protocol, the guards or the installer updates the spec in the same pull request.
 - New behaviour comes with a test that fails without it. Protocol changes regenerate the test
   vectors: `UPDATE_VECTORS=1 cargo test -p open-hands-proto --test vectors`.
