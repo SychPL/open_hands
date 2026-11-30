@@ -1,6 +1,16 @@
 # open_hands
 
-An MCP server that gives an AI agent a real USB HID mouse and keyboard, built from an ESP32-S3 board. Windows sees an ordinary input device, not injected input. The host (Rust) keeps tasks exclusive, checks where the cursor really landed, and stops an action when you take over. Full specification (in Polish): [SPEC.md](SPEC.md). Plans: [ROADMAP.md](ROADMAP.md).
+[![CI](https://github.com/SychPL/open_hands/actions/workflows/ci.yml/badge.svg)](https://github.com/SychPL/open_hands/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SychPL/open_hands)](https://github.com/SychPL/open_hands/releases/latest)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#licence)
+
+An MCP server that gives an AI agent a real USB HID mouse and keyboard, built from an ESP32-S3 board. Windows sees an ordinary input device, not injected input. The host (Rust) keeps tasks exclusive, checks where the cursor really landed, and stops an action when you take over.
+
+![An agent fills in a form through the open_hands board: it clicks the fields, types English and Polish text, ticks a checkbox and presses Send, with every tool call listed on the right](site/demo.gif)
+
+**Try it:** flash the firmware from your browser at **[sychpl.github.io/open_hands](https://sychpl.github.io/open_hands/)**, then run `.\oh.exe install` from the [latest release](https://github.com/SychPL/open_hands/releases/latest).
+
+**Read more:** how it works in [ARCHITECTURE.md](ARCHITECTURE.md), the full specification in [SPEC.md](SPEC.md) (in Polish), the plans in [ROADMAP.md](ROADMAP.md). Want to help? Start with the [good first issues](https://github.com/SychPL/open_hands/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 v1: Windows 10/11 x64, with the board plugged into the same PC the agent runs on.
 
@@ -10,11 +20,11 @@ ESP32-S3-DevKitC-1 (or another S3 board with native USB, e.g. ESP32-S3-Zero). Co
 
 - **Emergency stop:** a short press of `BOOT` stops the action, releases everything and disarms the device. To arm it again, hold `BOOT` for 2 s. The agent cannot do this for you.
 - The hardware cut-off is pulling the USB cable.
-- LED: green = ready, yellow = no host session, red = disarmed, blue flash = action.
+- There is no status LED yet (the firmware does not drive the board's RGB LED); `oh status` shows whether the board is armed.
 
 ## Installation
 
-1. **Firmware.** From the release bundle (`dist\open_hands-<version>\firmware`): in the browser (ESP Web Tools with `manifest.json`) or with `esptool` using the line in `flash.txt`. When open_hands already runs on the board, enter download mode: hold `BOOT`, press `RESET`, release `BOOT`, and use the port that appears (303A:1001). From source: `firmware\build.ps1 [-Port COMx -Flash]`.
+1. **Firmware.** In the browser at [sychpl.github.io/open_hands](https://sychpl.github.io/open_hands/) (Chrome or Edge), or from the release bundle with `esptool` using the line in `firmware\flash.txt`. When open_hands already runs on the board, enter download mode: hold `BOOT`, press `RESET`, release `BOOT`, and use the port that appears (303A:1001). From source: `firmware\build.ps1 [-Port COMx -Flash]`.
 2. **Host and MCP clients.** `oh install` copies the program to `%LOCALAPPDATA%\open_hands\bin\` and registers it as the `open_hands` server in the clients it finds: Claude Code (user scope, through `claude mcp`), Claude Desktop, Cursor and Codex CLI. `--dry-run` shows what would change; restart the clients afterwards. `oh uninstall` removes only the entries that point at that file. `oh ports` shows the board's port and `oh status` the device state.
 3. **By hand**, if you prefer not to use the installer. Claude Code: `claude mcp add -s user open_hands -- "%LOCALAPPDATA%\open_hands\bin\oh.exe" mcp`. Claude Desktop (`claude_desktop_config.json`):
 

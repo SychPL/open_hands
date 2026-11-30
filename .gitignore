@@ -11,3 +11,4 @@ firmware/components/protocol/test/build/
 __pycache__/
 # review transcripts (raw tool output)
 .specs/review/*.txt
+.specs/review/*.cmd

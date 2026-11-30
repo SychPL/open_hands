@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>open_hands - a real mouse and keyboard for AI agents</title>
+<meta name="description" content="An ESP32-S3 board that gives an AI agent a real USB mouse and keyboard, through an MCP server for Windows, with safety guards and a hardware stop button.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1c1b19; --muted: #5d5a54; --line: #e3e0d8; --card: #ffffff;
+    --accent: #0a6e5c; --accent-fg: #ffffff; --code: #f1efe9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151513; --fg: #ecebe6; --muted: #a7a49c; --line: #2e2d29; --card: #1d1c1a; --accent: #3fb89f; --accent-fg: #0d1513; --code: #24231f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 48px 24px 80px; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.1; margin: 0 0 12px; letter-spacing: -0.02em; }
+  h2 { font-size: 1.35rem; margin: 48px 0 12px; }
+  p { margin: 0 0 14px; }
+  .lead { font-size: 1.2rem; color: var(--muted); max-width: 46em; }
+  .name { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  a { color: var(--accent); }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; background: var(--code); padding: 1px 6px; border-radius: 5px; font-size: 0.92em; }
+  .links { display: flex; gap: 12px; flex-wrap: wrap; margin: 24px 0 8px; }
+  .btn { display: inline-block; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--line); text-decoration: none; color: var(--fg); background: var(--card); font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .demo { margin: 32px 0 8px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+  .demo img { display: block; width: 100%; height: auto; }
+  .caption { color: var(--muted); font-size: 0.92rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 1.05rem; }
+  .card p { margin: 0; color: var(--muted); font-size: 0.97rem; }
+  ol.steps { padding-left: 1.3em; }
+  ol.steps li { margin: 0 0 14px; }
+  .install { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; margin: 8px 0 16px; }
+  .note { color: var(--muted); font-size: 0.95rem; }
+  footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="name">open_hands</span><br>a real mouse and keyboard for AI agents</h1>
+  <p class="lead">An ESP32-S3 board on a USB cable becomes a hardware mouse and keyboard that an agent such as Claude or Codex drives through an MCP server. Windows sees an ordinary input device, not injected input. The host checks where the cursor really landed, refuses to act on UAC prompts and administrator windows, and stops the moment you touch your own mouse.</p>
+  <div class="links">
+    <a class="btn primary" href="#install">Install in the browser</a>
+    <a class="btn" href="https://github.com/SychPL/open_hands">GitHub</a>
+    <a class="btn" href="https://github.com/SychPL/open_hands/releases/latest">Latest release</a>
+  </div>
+
+  <div class="demo">
+    <img src="demo.gif" alt="An agent moves the cursor, ticks a checkbox, types Polish text and pastes emoji in a test window through the open_hands board" loading="lazy">
+  </div>
+  <p class="caption">Recorded live: every move, click and key press is a USB HID report from the board.</p>
+
+  <h2>Why hardware</h2>
+  <div class="grid">
+    <div class="card"><h3>Real input</h3><p>No <code>SendInput</code>. It works where a physical mouse works, and the receipt tells the agent where the cursor actually is.</p></div>
+    <div class="card"><h3>You stay in charge</h3><p>Move your mouse and the action stops. Press <code>BOOT</code> on the board and it disarms; only a person can arm it again.</p></div>
+    <div class="card"><h3>Guarded</h3><p>No input on the lock screen, UAC prompts or administrator windows. One agent at a time through a lease. An audit log without the typed text.</p></div>
+    <div class="card"><h3>Cheap and open</h3><p>An ESP32-S3 board costs a few dollars. Firmware and host are MIT or Apache-2.0.</p></div>
+  </div>
+
+  <h2 id="install">Install</h2>
+  <ol class="steps">
+    <li><strong>Get a board:</strong> ESP32-S3-DevKitC-1 or any ESP32-S3 with native USB (for example ESP32-S3-Zero). Connect the native <code>USB</code> port, not <code>UART</code>.</li>
+    <li><strong>Download mode:</strong> hold <code>BOOT</code>, press and release <code>RESET</code>, release <code>BOOT</code>. A new board fresh from the factory usually does not need this.</li>
+    <li><strong>Flash the firmware</strong> from this page (Chrome or Edge on a computer): click the button and pick the port called <em>USB JTAG/serial debug unit</em> (303A:1001).
+      <div class="install">
+        <esp-web-install-button manifest="firmware/manifest.json">
+          <button slot="activate" class="btn primary">Flash open_hands firmware</button>
+          <span slot="unsupported">Your browser cannot reach serial ports. Use Chrome or Edge on a computer, or flash with <code>esptool</code> as the release notes describe.</span>
+          <span slot="not-allowed">Open this page over HTTPS to flash.</span>
+        </esp-web-install-button>
+        <p class="note" id="fw-version"></p>
+      </div>
+    </li>
+    <li><strong>Press <code>RESET</code></strong> when flashing is done. The board comes back as a USB device called <em>open_hands</em>.</li>
+    <li><strong>Install the host:</strong> download <code>open_hands-&lt;version&gt;.zip</code> from the <a href="https://github.com/SychPL/open_hands/releases/latest">latest release</a>, unpack it and run <code>.\oh.exe install</code> in PowerShell. It registers the MCP server <code>open_hands</code> in Claude Code, Claude Desktop, Cursor and Codex CLI. Restart them and ask your agent to use it.</li>
+  </ol>
+  <p class="note">Windows 10/11 x64 today. A Linux or macOS host is one of the open issues.</p>
+
+  <h2>Know the risk</h2>
+  <p>A plugged-in board gives every program of your Windows account input that Windows treats as physical, also on the secure desktop. The guards protect against an agent that uses open_hands, not against other software on your account. Read <a href="https://github.com/SychPL/open_hands#risks-you-need-to-know-about">the risks</a> before you plug it in, and unplug it when you do not use it.</p>
+
+  <h2>Contribute</h2>
+  <p>Linux and macOS hosts, other boards, more MCP clients, testers with Windows 10 or several monitors: see the <a href="https://github.com/SychPL/open_hands/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22%2C%22help+wanted%22">open issues</a>, <a href="https://github.com/SychPL/open_hands/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a> and <a href="https://github.com/SychPL/open_hands/discussions">Discussions</a>.</p>
+
+  <footer>
+    open_hands is part of the open_* family with <a href="https://github.com/SychPL/open_mess">open_mess</a>, which connects an agent to your messengers. Not affiliated with Espressif, Microsoft or Anthropic. MIT or Apache-2.0.
+  </footer>
+</main>
+<script>
+  fetch("firmware/manifest.json").then(r => r.json()).then(m => {
+    document.getElementById("fw-version").textContent = "Firmware " + m.version + ", from the latest release.";
+  }).catch(() => {});
+</script>
+</body>
+</html>

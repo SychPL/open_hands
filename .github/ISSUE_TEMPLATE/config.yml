@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or show what you built
+    url: https://github.com/SychPL/open_hands/discussions
+    about: Ask, share a setup or a demo, discuss ideas.
+  - name: Security problem
+    url: https://github.com/SychPL/open_hands/security/advisories/new
+    about: Report it privately, not in a public issue (SECURITY.md).

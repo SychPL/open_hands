@@ -1,0 +1,22 @@
+name: Idea or feature
+description: A new tool, board, platform or MCP client.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What should an agent (or you) be able to do?
+      description: The use case first, the solution second.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could work
+      description: Optional. ARCHITECTURE.md says where things live; the guards and the threat model (SPEC section 12) stay as they are.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this myself.

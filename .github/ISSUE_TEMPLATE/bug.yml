@@ -1,0 +1,41 @@
+name: Bug
+description: Something does not work as the README or SPEC says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems (a guard that does not hold, another account reaching the pipe, text in the audit log): use "Report a vulnerability" in the Security tab instead, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The tool calls or `oh` commands, with their arguments and results. Redact any text of your own.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "`oh --version`, and the firmware from `oh status`"
+      placeholder: oh 0.3.1, firmware 0.3.1
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Windows, board and MCP client
+      placeholder: Windows 11 24H2, ESP32-S3-DevKitC-1, Claude Code
+    validations:
+      required: true
+  - type: textarea
+    id: monitors
+    attributes:
+      label: Monitors
+      description: For positioning problems - resolution, scaling and arrangement of each monitor.
