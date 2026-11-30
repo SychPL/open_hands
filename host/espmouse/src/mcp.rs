@@ -5,8 +5,8 @@
 
 use crate::device::Error as DevError;
 use crate::dispatch::{
-    fail, names, ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MoveArgs, ScrollArgs,
-    TypeArgs, BUTTON_NAMES, MOD_NAMES,
+    fail, names, ButtonArgs, CalibrateArgs, ClickArgs, Conn, ControlArgs, Ctl, DragArgs, Esp, KeysArgs, MediaArgs, MoveArgs,
+    PasteArgs, ScrollArgs, TypeArgs, BUTTON_NAMES, MOD_NAMES,
 };
 use crate::keymap;
 use crate::shot::{ScreenshotArgs, Shots};
@@ -84,7 +84,25 @@ fn tools() -> Vec<Tool> {
         ),
         tool::<TypeArgs>(
             "esp_type",
-            "Type text on the hardware keyboard through the layout of the foreground window (Caps Lock is              compensated, never toggled). The whole text is checked first: unmappable_text lists characters that              cannot be typed and nothing is typed. Stops with focus_changed or layout_changed (steps_done = keys              sent) when the foreground window or its layout changes. Click into the target field first and check              the screen afterwards.",
+            "Type text on the hardware keyboard through the layout of the foreground window (Caps Lock is \
+             compensated, never toggled). The whole text is checked first: unmappable_text lists characters that \
+             cannot be typed and nothing is typed. Stops with focus_changed or layout_changed (steps_done = keys \
+             sent) when the foreground window or its layout changes. Click into the target field first and check \
+             the screen afterwards.",
+        ),
+        tool::<PasteArgs>(
+            "esp_paste",
+            "Paste text through the clipboard: any Unicode (emoji, other scripts), as fast as one shortcut. Puts the \
+             text on the clipboard (excluded from clipboard history) and presses ctrl+v once in the foreground \
+             window. The text replaces the user's clipboard and stays there. Off unless the user enabled it \
+             (paste_disabled: use esp_type). Nothing is pasted when the clipboard or the foreground window changes \
+             first (clipboard_changed, focus_changed). Click into the target field first and check the screen.",
+        ),
+        tool::<MediaArgs>(
+            "esp_media",
+            "Press a media key on the hardware device: mute, volume_up, volume_down, play_pause, next_track, \
+             previous_track, stop; count presses (e.g. 5 volume steps). Works whatever window is in front. Needs \
+             firmware 0.3.0 (firmware_incompatible otherwise).",
         ),
         tool::<ScreenshotArgs>(
             "esp_screenshot",

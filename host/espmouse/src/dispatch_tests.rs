@@ -8,7 +8,13 @@ use crate::sim::SimPort;
 const F24: u8 = 0x73;
 
 fn esp() -> (Arc<Esp>, SimPort) {
+    esp_with(|_| {})
+}
+
+/// `fw` sets up the simulated firmware before HELLO (e.g. an older version).
+fn esp_with(fw: impl FnOnce(&mut espmouse_proto::device::Device)) -> (Arc<Esp>, SimPort) {
     let port = SimPort::new();
+    fw(&mut port.0.lock().unwrap().fw);
     let mut d = Device::with_port(Box::new(port.clone())).unwrap();
     d.hello(wd_ms()).unwrap();
     let esp = Esp::new(None);
@@ -176,4 +182,38 @@ fn receipts_name_the_foreground_window() {
     let c = begin(&esp, 1);
     let r = call(&esp, 1, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap();
     assert_eq!(r["foreground_before"], json!(win::foreground_info()));
+}
+
+#[test]
+fn media_is_one_consumer_command_and_needs_firmware_0_3() {
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    port.clear();
+    let r = call(&esp, 1, "esp_media", json!({"key": "volume_up", "count": 3, "control_id": c})).unwrap();
+    assert_eq!((&r["key"], &r["count"]), (&json!("volume_up"), &json!(3)));
+    assert_eq!(port.sent(), vec![Command::Consumer { usage: 0xE9, count: 3, hold_ms: 30 }]);
+    let r = call(&esp, 1, "esp_media", json!({"key": "mute", "count": 51, "control_id": c})).unwrap_err();
+    assert_eq!(r["error"], "bad_args");
+
+    let (old, port) = esp_with(|fw| {
+        fw.fw = [0, 2, 0];
+        fw.caps = espmouse_proto::cmd::CAPS_V1;
+    });
+    let c = begin(&old, 1);
+    port.clear();
+    let r = call(&old, 1, "esp_media", json!({"key": "mute", "control_id": c})).unwrap_err();
+    assert_eq!(r["error"], "firmware_incompatible");
+    assert!(port.sent().is_empty(), "nothing sent to the old firmware");
+}
+
+#[test]
+fn paste_is_off_unless_enabled() {
+    // config.toml default (the tests never write the real clipboard)
+    assert!(!crate::config::get().paste_enabled, "run the tests without ESPMOUSE_PASTE_ENABLED");
+    let (esp, port) = esp();
+    let c = begin(&esp, 1);
+    port.clear();
+    let r = call(&esp, 1, "esp_paste", json!({"text": "x", "control_id": c})).unwrap_err();
+    assert_eq!(r["error"], "paste_disabled");
+    assert!(port.sent().is_empty());
 }

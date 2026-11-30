@@ -27,6 +27,8 @@ pub struct Config {
     pub tolerance_px: i32,
     /// Default max_width of esp_screenshot (100..3840).
     pub screenshot_max_width: u32,
+    /// esp_paste (SPEC 7.7): pasting replaces the user's clipboard, so it is opt-in.
+    pub paste_enabled: bool,
 }
 
 impl Default for Config {
@@ -41,11 +43,12 @@ impl Default for Config {
             type_per_key_ms: 12,
             tolerance_px: 1,
             screenshot_max_width: 1568,
+            paste_enabled: false,
         }
     }
 }
 
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 10] = [
     "port",
     "watchdog_ms",
     "lease_idle_s",
@@ -55,6 +58,7 @@ const KEYS: [&str; 9] = [
     "type_per_key_ms",
     "tolerance_px",
     "screenshot_max_width",
+    "paste_enabled",
 ];
 
 pub fn path() -> std::path::PathBuf {

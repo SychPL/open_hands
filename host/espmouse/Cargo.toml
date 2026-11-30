@@ -1,6 +1,6 @@
 [package]
 name = "espmouse"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 description = "espmouse host: device link, CLI and MCP server"
@@ -11,7 +11,7 @@ serialport = { version = "4", default-features = false }
 rmcp = { version = "=3.12.0", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] } # installer keeps the key order of client configs
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "sync", "time"] }
 tokio-util = "0.7" # CancellationToken, the type rmcp hands to tool calls
 windows-sys = { version = "0.61", features = [
@@ -20,7 +20,10 @@ windows-sys = { version = "0.61", features = [
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
+  "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
   "Win32_System_Pipes",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",

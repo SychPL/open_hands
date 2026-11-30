@@ -1,6 +1,6 @@
 //! Audit log (SPEC 7.3): `%LOCALAPPDATA%\espmouse\audit.jsonl`, one line per tool call that
 //! the leader runs (esp_status excepted): time, client, tool, arguments, outcome, duration.
-//! esp_type text is replaced by its length and SHA-256 when `redact_text` is on. Rotation:
+//! esp_type and esp_paste text is replaced by its length and SHA-256 when `redact_text` is on. Rotation:
 //! past 10 MB the file becomes .1 (.1 becomes .2, the old .2 goes), so at most 3 files.
 
 use crate::dispatch::data_dir;

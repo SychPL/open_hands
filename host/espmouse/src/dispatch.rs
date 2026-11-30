@@ -8,7 +8,7 @@ use crate::device::{find_port, Device, Error as DevError};
 use crate::screen::{self, Axis, GRID};
 use crate::keymap;
 use crate::win::{self, Guard, Monitor, Rect};
-use espmouse_proto::cmd::{Command, Event, Reply, Status, StatusInfo, TYPE_MAX_PAIRS};
+use espmouse_proto::cmd::{Command, Event, Reply, Status, StatusInfo, CAPS_CONSUMER, TYPE_MAX_PAIRS};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -769,6 +769,8 @@ impl Esp {
             "esp_scroll" => arg(args).and_then(|a: ScrollArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.scroll(d, a))),
             "esp_keys" => arg(args).and_then(|a: KeysArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.keys(d, a))),
             "esp_type" => arg(args).and_then(|a: TypeArgs| self.action(conn, &a.who.clone(), ctl, |d, s| self.type_text(d, s, ctl, a))),
+            "esp_paste" => arg(args).and_then(|a: PasteArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.paste(d, ctl, a))),
+            "esp_media" => arg(args).and_then(|a: MediaArgs| self.action(conn, &a.who.clone(), ctl, |d, _| self.media(d, a))),
             "esp_button" => arg(args).and_then(|a: ButtonArgs| {
                 self.action(conn, &Who::control(a.control_id.clone()), ctl, |d, s| self.button(d, s, a))
             }),
@@ -1092,6 +1094,76 @@ impl Esp {
         }))
     }
 
+    /// SPEC 7.7 esp_paste (opt-in): the text goes onto the clipboard, then the paste shortcut
+    /// is pressed once, unless the clipboard, the foreground window or the desktop changed
+    /// in between. The clipboard is not restored (R12).
+    fn paste(&self, d: &Device, ctl: &Ctl, a: PasteArgs) -> Result<Value, Fail> {
+        if !crate::config::get().paste_enabled {
+            return Err(fail("paste_disabled", "esp_paste is off (paste_enabled = false in config.toml)", false)
+                .hint("Use esp_type, or ask the user to set paste_enabled = true (pasting replaces their clipboard)."));
+        }
+        let chars = a.text.chars().count();
+        if !(1..=100_000).contains(&chars) || a.text.contains('\0') {
+            return Err(fail("bad_args", "text must have 1..100000 characters and no NUL", false));
+        }
+        let combo = a.combo.unwrap_or_else(|| "ctrl+v".into());
+        // the window the text is meant for; from here a foreground change aborts (on_guard)
+        let fg = win::foreground();
+        ctl.fg.store(fg, Ordering::SeqCst);
+        let (mods, key) = keymap::parse(&combo, keymap::foreground_layout()).map_err(|e| fail("bad_args", e, false))?;
+        let busy = |e: crate::clip::ClipError| {
+            let why = match e {
+                crate::clip::ClipError::Busy => "another program keeps the clipboard open".to_string(),
+                crate::clip::ClipError::Failed(call) => format!("{call} failed"),
+            };
+            fail("clipboard_busy", why, true).hint("Retry in a moment. Nothing was pasted.")
+        };
+        crate::clip::put(&a.text).map_err(busy)?;
+        let desk = win::input_desktop().is_some_and(|n| n.eq_ignore_ascii_case("Default"));
+        if !desk && !crate::config::get().allow_secure_desktop {
+            return Err(aborted("secure_desktop"));
+        }
+        if win::foreground() != fg {
+            return Err(aborted("focus_changed"));
+        }
+        // last, right before the shortcut: our text is what the target will read (SPEC 7.7)
+        if !crate::clip::holds(&a.text).map_err(busy)? {
+            return Err(fail("clipboard_changed", "another program changed the clipboard before the paste", true)
+                .hint("Nothing was pasted. Retry."));
+        }
+        self.call(d, &Command::Tap { mods, key, hold_ms: 40 })?;
+        Ok(json!({
+            "outcome": "completed",
+            "action": "paste",
+            "characters": chars,
+            "combo": combo,
+            "clipboard": "replaced",
+            "effect_confirmed": false,
+            "hint": "The text stays on the clipboard. The receipt does not confirm the paste; check the screen.",
+        }))
+    }
+
+    /// SPEC 7.8 esp_media: one CONSUMER command; firmware 0.3.0+ (caps bit 3).
+    fn media(&self, d: &Device, a: MediaArgs) -> Result<Value, Fail> {
+        let count = a.count.unwrap_or(1);
+        if !(1..=50).contains(&count) {
+            return Err(fail("bad_args", "count must be 1..50", false));
+        }
+        if d.hello.as_ref().is_none_or(|h| h.caps & CAPS_CONSUMER == 0) {
+            return Err(fail("firmware_incompatible", "the firmware has no media keys (Consumer Control)", false)
+                .hint("Ask the user to flash espmouse firmware 0.3.0 or newer."));
+        }
+        self.call(d, &Command::Consumer { usage: a.key.usage(), count, hold_ms: 30 })?;
+        Ok(json!({
+            "outcome": "completed",
+            "action": "media",
+            "key": a.key,
+            "count": count,
+            "effect_confirmed": false,
+            "hint": RECEIPT_HINT,
+        }))
+    }
+
     /// A client connection closed (SPEC 7.3): its receipts go; when it owned the lease, the
     /// lease ends, its action is aborted and everything is released.
     /// Blocking: the release is done before the lease is free for anyone else.
@@ -1354,6 +1426,55 @@ pub struct TypeArgs {
     /// Time per key, 2..200 ms (default 12). Use 30 or more for remote desktops, virtual
     /// machines and Electron apps.
     per_key_ms: Option<u16>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PasteArgs {
+    /// Text to paste, 1..100000 characters, any Unicode (emoji, other scripts). "\n" becomes
+    /// a line break. It replaces the user's clipboard and stays there.
+    text: String,
+    /// The paste shortcut (esp_keys notation), default "ctrl+v"; e.g. "shift+insert" or
+    /// "ctrl+shift+v" for terminals that need it.
+    combo: Option<String>,
+    #[serde(flatten)]
+    who: Who,
+}
+
+#[derive(Deserialize, JsonSchema, Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKey {
+    Mute,
+    VolumeUp,
+    VolumeDown,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    Stop,
+}
+
+impl MediaKey {
+    /// HID Consumer page usage (SPEC 7.8).
+    fn usage(self) -> u16 {
+        match self {
+            MediaKey::Mute => 0xE2,
+            MediaKey::VolumeUp => 0xE9,
+            MediaKey::VolumeDown => 0xEA,
+            MediaKey::PlayPause => 0xCD,
+            MediaKey::NextTrack => 0xB5,
+            MediaKey::PreviousTrack => 0xB6,
+            MediaKey::Stop => 0xB7,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MediaArgs {
+    /// The media key.
+    key: MediaKey,
+    /// How many presses, 1..50 (default 1), e.g. 5 for five volume steps.
+    count: Option<u8>,
     #[serde(flatten)]
     who: Who,
 }

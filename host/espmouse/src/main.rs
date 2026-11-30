@@ -1,11 +1,13 @@
-//! espmouse host CLI: `mcp`, `ports`, `status`, `release`, `calibrate`, `selftest`.
+//! espmouse host CLI: `mcp`, `ports`, `status`, `release`, `calibrate`, `selftest`, `install`, `uninstall`.
 //! status/release/calibrate go through the running leader, or make this process a
 //! temporary leader (SPEC 7.3); selftest needs the device to itself.
 
 mod audit;
+mod clip;
 mod config;
 mod device;
 mod dispatch;
+mod install;
 mod keymap;
 mod leader;
 mod mcp;
@@ -34,10 +36,13 @@ fn main() -> ExitCode {
         Some("mcp") => mcp::run(port),
         Some("ports") => ports(),
         Some(c @ ("status" | "release" | "calibrate")) => mcp::cli(port, c, flag("--force")),
+        Some(c @ ("install" | "uninstall")) => install::run(c == "uninstall", flag("--dry-run")),
         Some("selftest") if flag("--boot") => exclusive(port).and_then(|mut d| boot_test(&mut d)),
         Some("selftest") => exclusive(port).and_then(|mut d| selftest(&mut d, flag("--long"))),
         _ => {
-            eprintln!("usage: espmouse <mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]> [--port COMx]");
+            eprintln!(
+                "usage: espmouse <mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
+            );
             return ExitCode::from(2);
         }
     };
@@ -114,7 +119,7 @@ fn selftest(d: &mut Device, long: bool) -> Result<bool, Error> {
 
     println!("session");
     let h = d.hello(1500)?;
-    t.check("HELLO armed, caps", h.armed && h.caps == espmouse_proto::cmd::CAPS_V1, &h);
+    t.check("HELLO armed, caps", h.armed && h.caps & espmouse_proto::cmd::CAPS_V1 == espmouse_proto::cmd::CAPS_V1, &h);
     let s = get_status(d)?;
     t.check("STATUS: nothing held, slot empty", s.buttons == 0 && s.mods == 0 && s.slot_state == 0, &s);
     let r = d.call(&Command::Ping);
