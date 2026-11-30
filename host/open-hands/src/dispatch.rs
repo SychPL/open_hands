@@ -808,6 +808,7 @@ impl Esp {
         };
         let st = self.st.lock().unwrap();
         json!({
+            "host": env!("CARGO_PKG_VERSION"),
             "device": device,
             "generation": st.generation,
             "calibration": st.calib.as_ref().map(|c| c.json()),

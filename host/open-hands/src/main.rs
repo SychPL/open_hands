@@ -33,6 +33,10 @@ fn main() -> ExitCode {
     }
     let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone()).or_else(|| (cfg.port != "auto").then(|| cfg.port.clone()));
     let result = match args.first().map(String::as_str) {
+        Some("--version" | "-V") => {
+            println!("oh {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         Some("mcp") => mcp::run(port),
         Some("ports") => ports(),
         Some(c @ ("status" | "release" | "calibrate")) => mcp::cli(port, c, flag("--force")),
@@ -41,7 +45,7 @@ fn main() -> ExitCode {
         Some("selftest") => exclusive(port).and_then(|mut d| selftest(&mut d, flag("--long"))),
         _ => {
             eprintln!(
-                "usage: oh <mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
+                "usage: oh <--version | mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
             );
             return ExitCode::from(2);
         }

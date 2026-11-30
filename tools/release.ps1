@@ -1,10 +1,13 @@
 #Requires -Version 7
-# Release bundle (SPEC 13 M4): dist\open_hands-<version>\ with
-#   oh.exe, README.md         host (cargo build --release) and its manual
+# Release bundle (SPEC 13 M4, ROADMAP M6): dist\open_hands-<version>\ with
+#   oh.exe, README.md, LICENSE-*, SECURITY.md   host (cargo build --release) and its manual
 #   firmware\*.bin + manifest.json  firmware parts at their offsets, for ESP Web Tools
 #   firmware\flash.txt              the same as an esptool command line
-# and a zip next to it. The firmware is taken from firmware\build (run firmware\build.ps1 first).
-#   .\tools\release.ps1
+# and a zip next to it, with dist\SHA256SUMS.txt. The firmware is taken from firmware\build (run
+# firmware\build.ps1 first, or the CI artifact). Host and firmware versions must match (and the
+# tag, when given: the release workflow passes it).
+#   .\tools\release.ps1 [-Tag v0.3.1]
+param([string]$Tag)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $fwBuild = Join-Path $root 'firmware\build'
@@ -16,11 +19,13 @@ finally { Pop-Location }
 
 $version = (Select-String -Path (Join-Path $root 'host\open-hands\Cargo.toml') -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $fwVersion = (Select-String -Path (Join-Path $root 'firmware\main\engine.cpp') -Pattern 'kFwVersion\[3\] = \{(\d+), (\d+), (\d+)\}').Matches[0].Groups[1..3].Value -join '.'
+if ($version -ne $fwVersion) { throw "host $version and firmware $fwVersion differ" }
+if ($Tag -and $Tag -ne "v$version") { throw "tag $Tag does not match version $version" }
 $out = Join-Path $root "dist\open_hands-$version"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force (Join-Path $out 'firmware') | Out-Null
 Copy-Item (Join-Path $root 'host\target\release\oh.exe') $out
-Copy-Item (Join-Path $root 'README.md') $out
+foreach ($f in 'README.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'SECURITY.md') { Copy-Item (Join-Path $root $f) $out }
 
 $parts = @()
 $flash = @()
@@ -44,4 +49,5 @@ $s = $args_.flash_settings
 $zip = "$out.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path "$out\*" -DestinationPath $zip
+"$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $(Split-Path $zip -Leaf)" | Set-Content (Join-Path $root 'dist\SHA256SUMS.txt') -Encoding ascii
 Write-Host "host $version, firmware $fwVersion -> $zip"

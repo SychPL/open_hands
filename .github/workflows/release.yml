@@ -1,0 +1,43 @@
+# A tag v<version> builds the release from that commit: the CI checks, the firmware in the
+# ESP-IDF container, the host on Windows, then the bundle (tools/release.ps1), its SHA-256 and
+# the GitHub Release. The tag must match the host and firmware versions.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: host
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: firmware/build
+      - name: Bundle
+        shell: pwsh
+        run: ./tools/release.ps1 -Tag "${{ github.ref_name }}"
+      - name: GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          $notes = (Get-Content tools/release-notes.md -Raw).Replace('{version}', $v)
+          Set-Content notes.md $notes
+          gh release create "${{ github.ref_name }}" "dist/open_hands-$v.zip" dist/SHA256SUMS.txt --title "open_hands $v" --notes-file notes.md

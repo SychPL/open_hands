@@ -1,6 +1,8 @@
 //! Audit log (SPEC 7.3): `%LOCALAPPDATA%\open_hands\audit.jsonl`, one line per tool call that
 //! the leader runs (esp_status excepted): time, client, tool, arguments, outcome, duration.
-//! esp_type and esp_paste text is replaced by its length and SHA-256 when `redact_text` is on. Rotation:
+//! With `redact_text` on, every argument that can carry text (esp_type and esp_paste text, keys,
+//! task_id, and any field not known to hold only ids, enum names or numbers) is replaced by its
+//! length and SHA-256. Rotation:
 //! past 10 MB the file becomes .1 (.1 becomes .2, the old .2 goes), so at most 3 files.
 
 use crate::dispatch::data_dir;
@@ -47,12 +49,20 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
 }
 
+/// Argument fields that hold ids, enum names or numbers, never text from the agent or the user.
+/// Every other field with a string in it is hashed, so a new field is redacted by default.
+const PLAIN: [&str; 10] = ["operation", "control_id", "request_id", "button", "direction", "space", "state", "key", "modifiers", "format"];
+
 fn redact(args: &Value, on: bool) -> Value {
-    let mut a = args.clone();
-    if let (true, Some(t)) = (on, args["text"].as_str()) {
-        a["text"] = json!({"chars": t.chars().count(), "sha256": sha256_hex(t.as_bytes())});
-    }
-    a
+    let Some(m) = args.as_object().filter(|_| on) else { return args.clone() };
+    let text = |v: &Value| v.is_string() || v.as_array().is_some_and(|a| a.iter().any(Value::is_string));
+    let hashed = |v: &Value| {
+        let s = v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string());
+        json!({"chars": s.chars().count(), "sha256": sha256_hex(s.as_bytes())})
+    };
+    let out: serde_json::Map<String, Value> =
+        m.iter().map(|(k, v)| (k.clone(), if text(v) && !PLAIN.contains(&k.as_str()) { hashed(v) } else { v.clone() })).collect();
+    Value::Object(out)
 }
 
 fn sha256_hex(data: &[u8]) -> String {
@@ -93,6 +103,19 @@ mod tests {
         let a = redact(&json!({"text": "zażółć", "control_id": "c"}), true);
         assert_eq!((&a["text"]["chars"], &a["control_id"]), (&json!(6), &json!("c")));
         assert_eq!(redact(&json!({"text": "x"}), false)["text"], "x");
+        // keys, task descriptions and unknown string fields are hashed; ids, enums, numbers stay
+        let a = redact(
+            &json!({"combo": "ctrl+s", "sequence": ["h", "i"], "task_id": "send the report", "note": "x",
+                    "modifiers": ["ctrl"], "button": "left", "x": 10, "region": {"x": 1, "w": 2}, "request_id": "r1"}),
+            true,
+        );
+        for k in ["combo", "sequence", "task_id", "note"] {
+            assert!(a[k]["sha256"].is_string(), "{k}: {a}");
+        }
+        assert_eq!(a["sequence"]["chars"], json!(r#"["h","i"]"#.len()));
+        for (k, v) in [("modifiers", json!(["ctrl"])), ("button", json!("left")), ("x", json!(10)), ("region", json!({"x": 1, "w": 2})), ("request_id", json!("r1"))] {
+            assert_eq!(a[k], v, "{k}");
+        }
     }
 
     #[test]

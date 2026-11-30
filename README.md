@@ -85,6 +85,10 @@ oh uninstall [--dry-run]    remove the open_hands entries from the clients (the 
 - A HID keyboard plugged into someone else's computer is BadUSB by definition.
 - A receipt confirms where the cursor was and what the device sent, not the effect on screen. The agent should check the screen (`esp_screenshot`).
 
+## With open_mess
+
+open_hands and [open_mess](https://github.com/SychPL/open_mess) (the agent's messengers) can serve one agent at the same time. For messages, use the open_mess tools, not clicks in the official messenger client. open_mess permissions cover only open_mess: open_hands gives the agent whatever the desktop gives you, apart from what its guards refuse. In particular an agent with open_hands can see and click an open_mess approval notification ("send with confirmation"); until that is guarded (ROADMAP M10), do not give open_hands to sessions that open_mess triggers wake up.
+
 ## v1 limitations
 
 - `esp_type` types only characters of the current keyboard layout. No IME (CJK) and no characters composed with dead keys (e.g. `ê`). The character of a dead key alone (`~` on Polish programmer's) works. `esp_paste` pastes the rest.
@@ -93,7 +97,7 @@ oh uninstall [--dry-run]    remove the open_hands entries from the clients (the 
 
 ## Development
 
-- `cd host && cargo test && cargo clippy --all-targets`. The dispatcher tests run on the firmware simulator, without the board, but read the real desktop: do not hold a mouse button while they run.
+- `pwsh tools/ci.ps1` runs what CI runs on Windows (clippy, host tests, C++ protocol tests). The dispatcher tests run on the firmware simulator, without the board, but read the real desktop: do not hold a mouse button while they run.
 - Hardware tests (they click and type only into their own window, `tools/hil_target.py`; do not touch the mouse meanwhile): `python tools/hil_m3.py [--long]`, `python tools/hil_m4.py`, `python tools/hil_m5.py` (presses "mute" an even number of times; saves and restores the clipboard), `python tools/leader_e2e.py`, `python tools/mcp_e2e.py`, `oh selftest`.
 - Needing a person: `python tools/hil_guards.py`, `python tools/hil_uac_probe.py`, `oh selftest --boot`.
 - Release: `firmware\build.ps1`, then `tools\release.ps1` → `dist\`.
