@@ -69,15 +69,6 @@ fn plain(tool: &str, field: &str) -> bool {
     field == "control_id" || field == "request_id" || own.contains(&field)
 }
 
-fn strings(v: &Value) -> Vec<&str> {
-    match v {
-        Value::String(s) => vec![s],
-        Value::Array(a) => a.iter().flat_map(strings).collect(),
-        Value::Object(o) => o.values().flat_map(strings).collect(),
-        _ => vec![],
-    }
-}
-
 fn token(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.:+".contains(&b))
 }
@@ -98,7 +89,7 @@ fn redact(tool: &str, args: &Value, on: bool) -> Value {
     if !on {
         return args.clone();
     }
-    let Some(m) = args.as_object() else { return if strings(args).is_empty() { args.clone() } else { hashed(args) } };
+    let Some(m) = args.as_object() else { return if scalar(args) { args.clone() } else { hashed(args) } };
     let (known, other): (serde_json::Map<String, Value>, serde_json::Map<String, Value>) =
         m.iter().map(|(k, v)| (k.clone(), v.clone())).partition(|(k, _)| declared(tool, k));
     let mut out = redact_known(tool, &known);
@@ -109,13 +100,21 @@ fn redact(tool: &str, args: &Value, on: bool) -> Value {
     Value::Object(out)
 }
 
+fn scalar(v: &Value) -> bool {
+    v.is_number() || v.is_boolean() || v.is_null()
+}
+
+/// A declared argument stays in clear only in the shape its type allows: a number, a boolean, a
+/// token (id or enum) or a list of tokens for the fields of `plain`, or the numeric screenshot
+/// region. Anything else (text, or an object whose keys could carry text) is hashed whole.
 fn redact_known(tool: &str, m: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
-    let tokens = |v: &Value| match v {
-        Value::String(s) => token(s),
-        Value::Array(a) => a.iter().all(|x| x.as_str().is_some_and(token)),
+    let keep = |k: &str, v: &Value| match v {
+        _ if scalar(v) => true,
+        Value::String(s) => plain(tool, k) && token(s),
+        Value::Array(a) => plain(tool, k) && a.iter().all(|x| x.as_str().is_some_and(token)),
+        Value::Object(o) => k == "region" && o.iter().all(|(n, x)| ["x", "y", "w", "h"].contains(&n.as_str()) && x.is_number()),
         _ => false,
     };
-    let keep = |k: &str, v: &Value| strings(v).is_empty() || (plain(tool, k) && tokens(v));
     m.iter().map(|(k, v)| (k.clone(), if keep(k, v) { v.clone() } else { hashed(v) })).collect()
 }
 
@@ -178,6 +177,11 @@ mod tests {
         assert!(a.get("request_id").is_none() && a["unknown_fields"]["sha256"].is_string(), "{a}");
         assert!(redact("esp_move", &json!("loose text"), true)["sha256"].is_string());
         assert_eq!(redact("esp_media", &json!({"key": "mute"}), true)["key"], "mute");
+        // a declared field in a shape its type does not allow is hashed, nested names included
+        let a = redact("esp_move", &json!({"x": {"secret name": 0}, "y": [1]}), true);
+        assert!(a["x"]["sha256"].is_string() && a["y"]["sha256"].is_string(), "{a}");
+        let a = redact("esp_screenshot", &json!({"region": {"x": 1, "secret": 2}}), true);
+        assert!(a["region"]["sha256"].is_string(), "{a}");
     }
 
     #[test]
