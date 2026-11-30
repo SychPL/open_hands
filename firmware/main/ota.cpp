@@ -263,8 +263,11 @@ int tick(uint32_t now, bool pressed, bool press_edge, bool release_edge) {
         if (!pressed) g_released_seen = true;  // presses before OTA_END do not count
         return -1;
     }
-    if (press_edge) g_press_at = now;
-    if (pressed && now - g_press_at > kTapMaxMs) return cancel("BOOT held");
+    if (press_edge) {
+        if (g_taps == 1 && now - g_first_release_at > kGapMaxMs) return cancel("a single press");
+        g_press_at = now;
+    }
+    if (now - g_press_at > kTapMaxMs && (pressed || release_edge)) return cancel("BOOT held");
     if (release_edge) {
         if (++g_taps == 2) {
             esp_err_t e;

@@ -534,6 +534,16 @@ void handle_ota(const Frame& f, const Command& c, uint32_t now) {
                 else if ((S.slot.used && S.slot.running) || held_any()) pre = Status::kBusy;
             }
             r = pre == Status::kOk ? ota::begin(c.u.ota_begin.size, c.u.ota_begin.sha256, now) : ota::Result{pre, false, {}, 0};
+            // BOOT pressed between the check and begin(): safety_task saw no transfer to drop
+            bool disarmed = false;
+            if (r.status == Status::kOk) {
+                Lock l;
+                disarmed = !S.armed;
+            }
+            if (disarmed) {
+                ota::abort();
+                r = ota::Result{Status::kDisarmed, false, {}, 0};
+            }
             break;
         }
         case code::kOtaData: r = ota::data(c.u.ota_data.offset, c.u.ota_data.data, c.u.ota_data.n, now); break;

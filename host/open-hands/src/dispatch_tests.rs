@@ -310,3 +310,24 @@ fn firmware_update_ends_when_its_cli_connection_does() {
     assert!(esp.st.lock().unwrap().update.is_none());
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn firmware_update_waits_for_its_own_outcome_not_an_earlier_one() {
+    let (esp, port) = esp();
+    let (path, _) = test_image("0.4.1", 600);
+    // the first CLI goes away while the board waits: OTA_ABORT, and the board sends EVT_OTA 0
+    call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap();
+    let ctl = Ctl::new();
+    let h = spawn(&esp, 7, "cli_update_wait", json!({}), ctl.clone());
+    std::thread::sleep(Duration::from_millis(300));
+    ctl.set("disconnected");
+    assert_eq!(h.join().unwrap().0.unwrap_err()["outcome"], "aborted");
+    // the next update must not take that event as its own outcome
+    call(&esp, 8, "cli_update_firmware", json!({"path": path})).unwrap();
+    let h = spawn(&esp, 8, "cli_update_wait", json!({}), Ctl::new());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!h.is_finished(), "took the earlier update's EVT_OTA");
+    port.firmware(|fw| fw.ota_single_press());
+    assert_eq!(h.join().unwrap().0.unwrap()["updated"], false);
+    let _ = std::fs::remove_file(path);
+}

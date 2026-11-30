@@ -204,6 +204,11 @@ impl Device {
         None
     }
 
+    /// False once the port is gone (unplugged, the board restarted) or the device dropped.
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
     /// Events queued since the last call.
     pub fn events(&self) -> Vec<Event> {
         self.events_rx.lock().unwrap().try_iter().collect()
@@ -265,5 +270,6 @@ fn spawn_reader(
                 }
             }
         }
+        alive.store(false, Ordering::Relaxed); // the port is gone: callers stop waiting for it
     });
 }

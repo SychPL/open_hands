@@ -70,7 +70,8 @@ def main():
         after = status().get("device", {})
         check("the board is back after RESET", bool(after.get("firmware")), f"{before.get('firmware')} -> {after.get('firmware')}")
         st = subprocess.run([EXE, "selftest"], capture_output=True, text=True, encoding="utf-8")
-        check("the previous image runs: oh selftest passes (KEYS works)", "0 failed" in st.stdout, st.stdout.strip().splitlines()[-1] if st.stdout else "")
+        passed = st.returncode == 0 and re.search(r"(^|\s)0 failed\s*$", st.stdout) is not None
+        check("the previous image runs: oh selftest passes (KEYS works)", passed, st.stdout.strip().splitlines()[-1] if st.stdout else "")
     else:
         if not wait_armed("before the first update"):
             return check("armed board", False)

@@ -168,7 +168,12 @@ impl SerialPort for SimPort {
         Ok(true)
     }
     fn bytes_to_read(&self) -> R<u32> {
-        Ok(self.0.lock().unwrap().out.len() as u32)
+        // the host's reader polls this: the simulated firmware's clock runs here
+        let mut s = self.0.lock().unwrap();
+        let now = s.now();
+        let f = s.fw.tick(now);
+        s.emit(f);
+        Ok(s.out.len() as u32)
     }
     fn bytes_to_write(&self) -> R<u32> {
         Ok(0)

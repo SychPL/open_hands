@@ -1273,6 +1273,7 @@ impl Esp {
                     .hint("Flash firmware 0.4.0 or newer once in download mode (https://sychpl.github.io/open_hands/); later versions update with `oh update-firmware`."));
             }
             let from = format!("{}.{}.{}", h.fw[0], h.fw[1], h.fw[2]);
+            self.note_events(&d); // an earlier update's EVT_OTA must not end this one
             self.call(&d, &Command::OtaBegin { size: img.len() as u32, sha256: digest })?;
             let local = std::io::IsTerminal::is_terminal(&std::io::stderr());
             for (i, chunk) in img.chunks(OTA_CHUNK_MAX).enumerate() {
@@ -1330,7 +1331,8 @@ impl Esp {
         // waiting for a gesture someone else could make
         let end = Instant::now() + Duration::from_secs(65);
         let mut ev = None;
-        while ev.is_none() && Instant::now() < end {
+        // the port goes away in the restart, sometimes before EVT_OTA 1 arrives: reconnect at once
+        while ev.is_none() && Instant::now() < end && d.is_alive() {
             if let Some(why) = ctl.get() {
                 let _ = d.call(&Command::OtaAbort);
                 return Err(aborted(why));
@@ -1367,6 +1369,10 @@ impl Esp {
         };
         let h = d.hello.clone().unwrap_or_default();
         let now = format!("{}.{}.{}", h.fw[0], h.fw[1], h.fw[2]);
+        if now != u.version {
+            return Err(fail("update_check_failed", format!("the board runs {now}, the image is {}", u.version), false)
+                .hint("Press RESET on the board: it returns to the previous firmware."));
+        }
         // the check before the commit: replies to commands that send nothing anyone sees
         let st = self.status_info(&d).ok().filter(|s| s.armed && s.usb & 1 == 1);
         if st.is_none() {
