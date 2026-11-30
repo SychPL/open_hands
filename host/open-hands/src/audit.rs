@@ -2,7 +2,7 @@
 //! the leader runs (esp_status excepted): time, client, tool, arguments, outcome, duration.
 //! With `redact_text` on, every argument that can carry text is replaced by its length and
 //! SHA-256: esp_type and esp_paste text, keys, task_id, and any field, at any depth, that is not
-//! a known id or enum field holding only short tokens. Rotation:
+//! an id or enum field of that tool holding a short token. Rotation:
 //! past 10 MB the file becomes .1 (.1 becomes .2, the old .2 goes), so at most 3 files.
 
 use crate::dispatch::data_dir;
@@ -30,7 +30,7 @@ pub fn record(client: u64, tool: &str, args: &Value, result: &Result<Value, Valu
         "time": utc(SystemTime::now()),
         "client": client,
         "tool": tool,
-        "args": redact(args, crate::config::get().redact_text),
+        "args": redact(tool, args, crate::config::get().redact_text),
         "outcome": outcome,
         "ms": took.as_millis() as u64,
     });
@@ -49,13 +49,23 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
 }
 
-/// Top-level argument fields that hold ids or enum names. Their value is kept only when every
-/// string in it is a short token; anything else with a string in it, at any depth, is hashed
-/// whole, so a new or unexpected field is redacted by default.
-const PLAIN: [&str; 13] = [
-    "operation", "control_id", "request_id", "button", "direction", "space", "state", "key", "modifiers", "format", "coords",
-    "screenshot_id", "display_check",
-];
+/// The top-level fields of `tool` that hold ids or enum names. Such a field keeps its value only
+/// when it is a short token or a list of them; every other field with a string in it, at any
+/// depth, is hashed whole, so a new or unexpected field (also one of these names sent to another
+/// tool) is redacted by default.
+fn plain(tool: &str, field: &str) -> bool {
+    let own: &[&str] = match tool {
+        "esp_control" => &["operation"],
+        "esp_move" => &["coords", "screenshot_id", "display_check"],
+        "esp_click" | "esp_drag" => &["coords", "screenshot_id", "display_check", "button", "modifiers"],
+        "esp_scroll" => &["coords", "screenshot_id", "display_check", "direction"],
+        "esp_button" => &["button", "state"],
+        "esp_media" => &["key"],
+        "esp_screenshot" => &["format"],
+        _ => &[],
+    };
+    field == "control_id" || field == "request_id" || own.contains(&field)
+}
 
 fn strings(v: &Value) -> Vec<&str> {
     match v {
@@ -75,12 +85,17 @@ fn hashed(v: &Value) -> Value {
     json!({"chars": s.chars().count(), "sha256": sha256_hex(s.as_bytes())})
 }
 
-fn redact(args: &Value, on: bool) -> Value {
+fn redact(tool: &str, args: &Value, on: bool) -> Value {
     if !on || strings(args).is_empty() {
         return args.clone();
     }
     let Some(m) = args.as_object() else { return hashed(args) };
-    let keep = |k: &str, v: &Value| strings(v).is_empty() || (PLAIN.contains(&k) && strings(v).into_iter().all(token));
+    let tokens = |v: &Value| match v {
+        Value::String(s) => token(s),
+        Value::Array(a) => a.iter().all(|x| x.as_str().is_some_and(token)),
+        _ => false,
+    };
+    let keep = |k: &str, v: &Value| strings(v).is_empty() || (plain(tool, k) && tokens(v));
     Value::Object(m.iter().map(|(k, v)| (k.clone(), if keep(k, v) { v.clone() } else { hashed(v) })).collect())
 }
 
@@ -119,11 +134,12 @@ mod tests {
         assert_eq!(utc(UNIX_EPOCH + Duration::from_millis(1_795_993_501_123)), "2026-11-29T23:05:01.123Z");
         assert_eq!(utc(UNIX_EPOCH + Duration::from_secs(951_782_400)), "2000-02-29T00:00:00.000Z");
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        let a = redact(&json!({"text": "zażółć", "control_id": "c"}), true);
+        let a = redact("esp_type", &json!({"text": "zażółć", "control_id": "c"}), true);
         assert_eq!((&a["text"]["chars"], &a["control_id"]), (&json!(6), &json!("c")));
-        assert_eq!(redact(&json!({"text": "x"}), false)["text"], "x");
+        assert_eq!(redact("esp_type", &json!({"text": "x"}), false)["text"], "x");
         // keys, task descriptions and unknown string fields are hashed; ids, enums, numbers stay
         let a = redact(
+            "esp_click",
             &json!({"combo": "ctrl+s", "sequence": ["h", "i"], "task_id": "send the report", "note": "x",
                     "modifiers": ["ctrl"], "button": "left", "x": 10, "region": {"x": 1, "w": 2}, "request_id": "r1"}),
             true,
@@ -136,12 +152,17 @@ mod tests {
             assert_eq!(a[k], v, "{k}");
         }
         // text under a plain name or nested in an unknown field is hashed too
-        let a = redact(&json!({"request_id": "send the report to Ann", "key": "x y", "extra": {"text": "secret"}, "coords": "screen"}), true);
+        let a = redact("esp_move", &json!({"request_id": "send the report to Ann", "key": "x y", "extra": {"text": "secret"}, "coords": "screen"}), true);
         for k in ["request_id", "key", "extra"] {
             assert!(a[k]["sha256"].is_string(), "{k}: {a}");
         }
         assert_eq!(a["coords"], "screen");
-        assert!(redact(&json!("loose text"), true)["sha256"].is_string());
+        assert!(redact("esp_move", &json!("loose text"), true)["sha256"].is_string());
+        // a field another tool owns, or an object under an owned name, is hashed
+        let a = redact("esp_control", &json!({"operation": "begin", "key": "word", "button": {"t": "x"}}), true);
+        assert_eq!(a["operation"], "begin");
+        assert!(a["key"]["sha256"].is_string() && a["button"]["sha256"].is_string(), "{a}");
+        assert_eq!(redact("esp_media", &json!({"key": "mute"}), true)["key"], "mute");
     }
 
     #[test]
