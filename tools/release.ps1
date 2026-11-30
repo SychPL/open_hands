@@ -20,6 +20,11 @@ finally { Pop-Location }
 $version = (Select-String -Path (Join-Path $root 'host\open-hands\Cargo.toml') -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $fwVersion = (Select-String -Path (Join-Path $root 'firmware\main\engine.cpp') -Pattern 'kFwVersion\[3\] = \{(\d+), (\d+), (\d+)\}').Matches[0].Groups[1..3].Value -join '.'
 if ($version -ne $fwVersion) { throw "host $version and firmware $fwVersion differ" }
+# the built image must be this version (a stale build would ship under the new number):
+# esp_app_desc_t.version, 32 bytes at 0x30 of the app image (PROJECT_VER, firmware/CMakeLists.txt)
+$app = [IO.File]::ReadAllBytes((Join-Path $fwBuild 'open_hands.bin'))
+$built = [Text.Encoding]::ASCII.GetString($app, 0x30, 32).TrimEnd([char]0)
+if ($built -ne $fwVersion) { throw "firmware\build\open_hands.bin is version '$built', not ${fwVersion}: rebuild it" }
 if ($Tag -and $Tag -ne "v$version") { throw "tag $Tag does not match version $version" }
 $out = Join-Path $root "dist\open_hands-$version"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,3 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# the app description's version: tools/release.ps1 checks it against kFwVersion (engine.cpp)
+set(PROJECT_VER "0.3.1")
 project(open_hands)

@@ -1,8 +1,8 @@
 //! Audit log (SPEC 7.3): `%LOCALAPPDATA%\open_hands\audit.jsonl`, one line per tool call that
 //! the leader runs (esp_status excepted): time, client, tool, arguments, outcome, duration.
-//! With `redact_text` on, every argument that can carry text (esp_type and esp_paste text, keys,
-//! task_id, and any field not known to hold only ids, enum names or numbers) is replaced by its
-//! length and SHA-256. Rotation:
+//! With `redact_text` on, every argument that can carry text is replaced by its length and
+//! SHA-256: esp_type and esp_paste text, keys, task_id, and any field, at any depth, that is not
+//! a known id or enum field holding only short tokens. Rotation:
 //! past 10 MB the file becomes .1 (.1 becomes .2, the old .2 goes), so at most 3 files.
 
 use crate::dispatch::data_dir;
@@ -49,20 +49,39 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
 }
 
-/// Argument fields that hold ids, enum names or numbers, never text from the agent or the user.
-/// Every other field with a string in it is hashed, so a new field is redacted by default.
-const PLAIN: [&str; 10] = ["operation", "control_id", "request_id", "button", "direction", "space", "state", "key", "modifiers", "format"];
+/// Top-level argument fields that hold ids or enum names. Their value is kept only when every
+/// string in it is a short token; anything else with a string in it, at any depth, is hashed
+/// whole, so a new or unexpected field is redacted by default.
+const PLAIN: [&str; 13] = [
+    "operation", "control_id", "request_id", "button", "direction", "space", "state", "key", "modifiers", "format", "coords",
+    "screenshot_id", "display_check",
+];
+
+fn strings(v: &Value) -> Vec<&str> {
+    match v {
+        Value::String(s) => vec![s],
+        Value::Array(a) => a.iter().flat_map(strings).collect(),
+        Value::Object(o) => o.values().flat_map(strings).collect(),
+        _ => vec![],
+    }
+}
+
+fn token(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.:+".contains(&b))
+}
+
+fn hashed(v: &Value) -> Value {
+    let s = v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string());
+    json!({"chars": s.chars().count(), "sha256": sha256_hex(s.as_bytes())})
+}
 
 fn redact(args: &Value, on: bool) -> Value {
-    let Some(m) = args.as_object().filter(|_| on) else { return args.clone() };
-    let text = |v: &Value| v.is_string() || v.as_array().is_some_and(|a| a.iter().any(Value::is_string));
-    let hashed = |v: &Value| {
-        let s = v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string());
-        json!({"chars": s.chars().count(), "sha256": sha256_hex(s.as_bytes())})
-    };
-    let out: serde_json::Map<String, Value> =
-        m.iter().map(|(k, v)| (k.clone(), if text(v) && !PLAIN.contains(&k.as_str()) { hashed(v) } else { v.clone() })).collect();
-    Value::Object(out)
+    if !on || strings(args).is_empty() {
+        return args.clone();
+    }
+    let Some(m) = args.as_object() else { return hashed(args) };
+    let keep = |k: &str, v: &Value| strings(v).is_empty() || (PLAIN.contains(&k) && strings(v).into_iter().all(token));
+    Value::Object(m.iter().map(|(k, v)| (k.clone(), if keep(k, v) { v.clone() } else { hashed(v) })).collect())
 }
 
 fn sha256_hex(data: &[u8]) -> String {
@@ -116,6 +135,13 @@ mod tests {
         for (k, v) in [("modifiers", json!(["ctrl"])), ("button", json!("left")), ("x", json!(10)), ("region", json!({"x": 1, "w": 2})), ("request_id", json!("r1"))] {
             assert_eq!(a[k], v, "{k}");
         }
+        // text under a plain name or nested in an unknown field is hashed too
+        let a = redact(&json!({"request_id": "send the report to Ann", "key": "x y", "extra": {"text": "secret"}, "coords": "screen"}), true);
+        for k in ["request_id", "key", "extra"] {
+            assert!(a[k]["sha256"].is_string(), "{k}: {a}");
+        }
+        assert_eq!(a["coords"], "screen");
+        assert!(redact(&json!("loose text"), true)["sha256"].is_string());
     }
 
     #[test]
