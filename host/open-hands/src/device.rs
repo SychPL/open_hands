@@ -231,8 +231,23 @@ fn spawn_reader(
     thread::spawn(move || {
         let mut dec = Decoder::new();
         let mut buf = [0u8; 256];
+        let mut idle = 0u32;
         while alive.load(Ordering::Relaxed) {
-            let n = match port.read(&mut buf) {
+            // ponytail: polling. The reader and the writers share one synchronous handle on Windows:
+            // a blocking read holds every write until its timeout ends on the 15.6 ms system tick,
+            // so each command paid 15-30 ms (an OTA image took 50 s). 1 ms while busy, 10 ms idle;
+            // an overlapped handle would remove the polling.
+            let k = match port.bytes_to_read() {
+                Ok(k) => k as usize,
+                Err(_) => break,
+            };
+            if k == 0 {
+                idle = idle.saturating_add(1);
+                thread::sleep(Duration::from_millis(if idle < 200 { 1 } else { 10 }));
+                continue;
+            }
+            idle = 0;
+            let n = match port.read(&mut buf[..k.min(256)]) {
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
                 Err(_) => break,

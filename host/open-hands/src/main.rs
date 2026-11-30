@@ -77,7 +77,7 @@ fn firmware_path(arg: Option<&String>) -> Result<std::path::PathBuf, String> {
     candidates
         .into_iter()
         .find(|p| p.is_file())
-        .and_then(|p| std::fs::canonicalize(p).ok())
+        .and_then(|p| std::path::absolute(p).ok()) // the leader has another working directory
         .ok_or_else(|| format!("no firmware image at {} (give the path to open_hands.bin)", base.display()))
 }
 
@@ -200,7 +200,15 @@ fn selftest(d: &mut Device, long: bool) -> Result<bool, Error> {
     let after = t0.elapsed().as_millis();
     t.check("no frames for wd_ms -> EVT_WATCHDOG", ev.is_some() && (1300..=1800).contains(&after), (ev, after));
     d.pinging.store(true, std::sync::atomic::Ordering::Relaxed);
-    let s = get_status(d)?;
+    // the event comes when the release starts (SPEC 5.5 orders nothing): give it 300 ms
+    let mut s = get_status(d)?;
+    for _ in 0..30 {
+        if s.keys == [0; 6] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        s = get_status(d)?;
+    }
     t.check("watchdog released F24", s.keys == [0; 6], &s);
 
     println!("new HELLO cancels the running action");

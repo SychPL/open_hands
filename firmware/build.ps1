@@ -6,10 +6,14 @@
 #   .\build.ps1 -Port COM12 -Flash  build + flash. Once open_hands owns the USB port, flashing
 #                                   needs download mode: hold BOOT, press RESET, use the
 #                                   port that appears (303A:1001).
+#   .build.ps1 -BuildDir build-rollback -ExtraDefaults rollback.defaults
+#                                   another build (e.g. the OTA rollback test image, SPEC 16 M12)
 param(
   [string]$Port,
   [switch]$Flash,
-  [switch]$Clean
+  [switch]$Clean,
+  [string]$BuildDir = 'build',
+  [string]$ExtraDefaults
 )
 $ErrorActionPreference = 'Stop'
 
@@ -33,11 +37,13 @@ $env:PATH = @(
   $env:PATH
 ) -join ';'
 
-$build = Join-Path $PSScriptRoot 'build'
+$build = Join-Path $PSScriptRoot $BuildDir
+$defaults = Join-Path $PSScriptRoot 'sdkconfig.defaults'
+if ($ExtraDefaults) { $defaults += ';' + (Resolve-Path $ExtraDefaults).Path }
 if ($Clean -and (Test-Path $build)) { Remove-Item -Recurse -Force $build }
 if (-not (Test-Path (Join-Path $build 'build.ninja'))) {
   cmake -G Ninja -S $PSScriptRoot -B $build "-DPYTHON=$python" -DPYTHON_DEPS_CHECKED=1 -DIDF_TARGET=esp32s3 `
-    "-DSDKCONFIG=$build\sdkconfig" "-DSDKCONFIG_DEFAULTS=$(Join-Path $PSScriptRoot 'sdkconfig.defaults')"
+    "-DSDKCONFIG=$build\sdkconfig" "-DSDKCONFIG_DEFAULTS=$defaults"
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 cmake --build $build

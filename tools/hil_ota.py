@@ -1,0 +1,88 @@
+"""Hardware test of the firmware update over USB (SPEC 16 M12), with a person at the board.
+
+    python tools/hil_ota.py [path/to/oh.exe] [--image firmware/build/open_hands.bin]
+    python tools/hil_ota.py [path/to/oh.exe] --rollback firmware/build-rollback/open_hands.bin
+
+Default run, one update after another; each time the LED blinks white, the person:
+  1. presses BOOT once            -> cancelled (the board disarms: hold BOOT 2 s to arm it again)
+  2. presses BOOT twice quickly   -> installed, the board restarts, the host commits the image
+  3. presses BOOT twice quickly   -> installed again (two OTA cycles in a row)
+  4. holds BOOT for about 3 s     -> cancelled (holding is the arming gesture, not a confirmation)
+--rollback: an image built with OPEN_HANDS_TEST_REJECT_KEYS (build.ps1 -BuildDir build-rollback
+-ExtraDefaults <file with CONFIG_OPEN_HANDS_TEST_REJECT_KEYS=y>). BOOT twice -> the board restarts
+into it, the host's check fails and nothing is committed; then the person presses RESET and the
+board must come back with the previous image (KEYS works again: oh selftest passes).
+"""
+import json, os, re, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+args = [a for a in sys.argv[1:]]
+EXE = args.pop(0) if args and args[0].endswith(".exe") else os.path.join(HERE, "..", "host", "target", "debug", "oh.exe")
+def opt(name, default=None):
+    return args[args.index(name) + 1] if name in args else default
+IMAGE = opt("--image", os.path.join(HERE, "..", "firmware", "build", "open_hands.bin"))
+ROLLBACK = opt("--rollback")
+results = []
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(f"  {'ok  ' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}", flush=True)
+
+def status():
+    r = subprocess.run([EXE, "status"], capture_output=True, text=True, encoding="utf-8")
+    try:
+        return json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return {}
+
+def wait_armed(why):
+    t0 = time.time()
+    while time.time() - t0 < 180:
+        d = status().get("device", {})
+        if d.get("armed"):
+            return True
+        print(f"  ...  {why}: the board is disarmed, hold BOOT for 2 s", flush=True)
+        time.sleep(3)
+    return False
+
+def update(image, prompt):
+    print("\n>> sending the image: wait until the LED blinks white", flush=True)
+    t0 = time.time()
+    p = subprocess.Popen([EXE, "update-firmware", image], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    sent_at = None
+    for line in p.stderr:
+        if "is on the board" in line and sent_at is None:
+            sent_at = time.time()
+            print(f"  ...  transfer {sent_at - t0:.1f} s; the LED blinks white now: {prompt}", flush=True)
+    out = p.stdout.read()
+    p.wait()
+    m = re.search(r"\{.*\}", out, re.S)
+    r = json.loads(m.group(0)) if m else {}
+    return r, (sent_at - t0) if sent_at else None
+
+def main():
+    if ROLLBACK:
+        before = status().get("device", {})
+        r, _ = update(ROLLBACK, "press BOOT twice quickly (the test image will fail its check)")
+        check("the test image is not committed", r.get("error") == "update_check_failed", json.dumps(r)[:200])
+        input("\n>> Press RESET on the board, then Enter here: ") if sys.stdin.isatty() else time.sleep(30)
+        time.sleep(3)
+        after = status().get("device", {})
+        check("the board is back after RESET", bool(after.get("firmware")), f"{before.get('firmware')} -> {after.get('firmware')}")
+        st = subprocess.run([EXE, "selftest"], capture_output=True, text=True, encoding="utf-8")
+        check("the previous image runs: oh selftest passes (KEYS works)", "0 failed" in st.stdout, st.stdout.strip().splitlines()[-1] if st.stdout else "")
+    else:
+        if not wait_armed("before the first update"):
+            return check("armed board", False)
+        r, t = update(IMAGE, "press BOOT ONCE (cancel)")
+        check("a single press cancels", r.get("updated") is False, f"transfer {t:.1f} s" if t else json.dumps(r)[:200])
+        wait_armed("after the single press")
+        for n in (1, 2):
+            r, t = update(IMAGE, "press BOOT TWICE quickly (install)")
+            check(f"update {n} installed and committed", r.get("updated") is True, json.dumps(r)[:200])
+        r, _ = update(IMAGE, "HOLD BOOT for about 3 s (must not install)")
+        check("holding BOOT does not install", r.get("updated") is False, json.dumps(r)[:200])
+    print(f"\n{sum(results)} passed, {len(results) - sum(results)} failed")
+    sys.exit(0 if all(results) else 1)
+
+main()
