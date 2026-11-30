@@ -110,6 +110,8 @@ D-1 zapadło przed tagiem, więc wydanie, paczka i polecenia mają już nazwę z
 - **Kryterium:** CI zielone dla taga; paczka ma komplet części firmware z właściwymi offsetami; pobrana paczka na Windows 11 przechodzi `espmouse status`, `selftest` 23/23 i `tools/hil_m5.py` 11/11 po aktualizacji firmware przez użytkownika. Notatki wydania oznaczają Windows 10 i wiele monitorów jako niezweryfikowane.
 - **Użytkownik:** jednorazowy test pobrania i flashowania.
 
+- **Stan (2026-11-30):** wydanie `v0.3.1` (https://github.com/SychPL/open_hands/releases/tag/v0.3.1) zbudowane przez workflow `Release` z tagu po zielonym CI (host na Windows, protokół w Rust i C++ z sanitizerami na Linuksie, firmware w `espressif/idf:v6.1`). Zrobione: `oh --version` i `host` w `esp_status`, audit bez treści (tylko argumenty ze schematu narzędzia, w kształcie jego typu; `bad_args` haszowane w całości), `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, licencja MIT OR Apache-2.0, `tools/ci.ps1` zamiast `cargo xtask ci` (jeden skrypt wystarcza), README po angielsku z sekcją o open_mess. Review Codex: 9 rund (`.specs/review/codex-m6-r*.md`), r9 APPROVE; jedno P2 odrzucone (test zrzutu na CI przeszedł na `windows-latest`). Paczka pobrana z wydania: suma SHA-256 i wersja w obrazie firmware się zgadzają; test na płytce według notatek wydania w toku.
+
 ## M7 - zamknięcie pomiarów S0 7b/7c
 
 **Cel:** po suspend/resume Windows nie zostaje z przytrzymanym przyciskiem ani klawiszem.
