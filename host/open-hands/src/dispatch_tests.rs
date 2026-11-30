@@ -347,3 +347,17 @@ fn a_late_cancel_event_does_not_leave_the_board_waiting() {
     call(&esp, 2, "esp_keys", json!({"combo": "f24", "control_id": c})).unwrap();
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn an_unanswered_abort_ends_the_boards_wait_with_a_dtr_drop() {
+    let (esp, port) = esp();
+    let (path, _) = test_image("0.4.1", 600);
+    call(&esp, 7, "cli_update_firmware", json!({"path": path})).unwrap();
+    let held = esp.dev.lock().unwrap().clone(); // another call still holds the device
+    port.0.lock().unwrap().lose_ota_abort = true;
+    esp.disconnect(7);
+    assert!(esp.st.lock().unwrap().update.is_none());
+    assert!(!port.0.lock().unwrap().fw.ota_pending(), "the board still waits for the gesture");
+    drop(held);
+    let _ = std::fs::remove_file(path);
+}

@@ -19,6 +19,8 @@ pub struct Shared {
     out: VecDeque<u8>,
     /// Every command the host sent, pings excluded.
     pub log: Vec<Command>,
+    /// OTA_ABORT frames get lost on the way to the board.
+    pub lose_ota_abort: bool,
 }
 
 #[derive(Clone)]
@@ -32,6 +34,7 @@ impl SimPort {
             dec: Decoder::new(),
             out: VecDeque::new(),
             log: Vec::new(),
+            lose_ota_abort: false,
         })))
     }
 
@@ -88,6 +91,9 @@ impl io::Write for SimPort {
         let mut s = self.0.lock().unwrap();
         for f in s.dec.feed(bytes).into_iter().flatten() {
             if let Ok(c) = Command::parse(f.kind, &f.payload) {
+                if c == Command::OtaAbort && s.lose_ota_abort {
+                    continue;
+                }
                 s.log.push(c);
             }
             let now = s.now();

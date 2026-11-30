@@ -1225,7 +1225,8 @@ impl Esp {
         // an update belongs to the CLI connection that started it: gone before the gesture -> dropped
         let mine = self.st.lock().unwrap().update.as_ref().is_some_and(|u| u.conn == conn);
         if mine {
-            if let Some(d) = self.dev.lock().unwrap().clone() {
+            let dev = self.dev.lock().unwrap().clone(); // not held: ota_abort may clear it
+            if let Some(d) = dev {
                 self.ota_abort(&d);
             }
             self.st.lock().unwrap().update = None;
@@ -1251,6 +1252,8 @@ impl Esp {
     /// HELLO of the next connection) ends it on the board instead.
     fn ota_abort(&self, d: &Device) {
         if !d.call(&Command::OtaAbort).is_ok_and(|r| r.status == Status::Ok) {
+            // explicitly: another call may still hold this device, and the port with it
+            let _ = d.set_dtr(false);
             *self.dev.lock().unwrap() = None;
         }
     }
@@ -1314,7 +1317,8 @@ impl Esp {
             Ok(json!({"from": from, "to": version, "bytes": img.len(), "waiting_for_confirmation_s": 60}))
         })();
         if r.is_err() {
-            if let Some(d) = self.dev.lock().unwrap().clone() {
+            let dev = self.dev.lock().unwrap().clone(); // not held: ota_abort may clear it
+            if let Some(d) = dev {
                 self.ota_abort(&d);
             }
             self.st.lock().unwrap().update = None;

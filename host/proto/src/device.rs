@@ -543,8 +543,16 @@ impl Device {
         self.cancel(now, AbortReason::NewSession, &mut out);
         self.release_all();
         self.session_active = false;
+        if matches!(self.ota, Ota::Transfer { .. } | Ota::Await { .. }) {
+            self.ota = Ota::Idle; // the host is gone: a transfer or a waiting update ends with it
+        }
         out.clear(); // nobody is listening any more
         out
+    }
+
+    /// A transfer runs or an update waits for the gesture (a committed one restarts anyway).
+    pub fn ota_pending(&self) -> bool {
+        matches!(self.ota, Ota::Transfer { .. } | Ota::Await { .. })
     }
 
     pub fn usb_suspend(&mut self, now: u32) -> Vec<Frame> {
