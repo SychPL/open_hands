@@ -104,7 +104,7 @@ D-1 zapadło przed tagiem, więc wydanie, paczka i polecenia mają już nazwę z
 - **CI (GitHub Actions):** Ubuntu - testy `proto`, wektory (z kontrolą, że wygenerowane wektory się nie zmieniły), krótki test odporności, testy C++ z ASan/UBSan, build firmware w `espressif/idf:v6.1`. Windows - build hosta, `clippy -D warnings` i testy bez pulpitu (konfiguracja, instalator, matematyka kalibracji, `crlf`). Testy dispatchera czytają prawdziwy pulpit, a test zrzutu go przechwytuje, więc dostają `#[ignore]` z powodem i zostają w HIL. Runner `windows-latest` nie jest testem Windows 10 ani stanowiskiem HIL.
 - **Wersja hosta:** `espmouse --version` (bez lidera i bez płytki) i pole wersji hosta w `status --json` (dziś `status` podaje tylko wersję firmware), żeby L2 mogło wykryć zainstalowaną wersję.
 - **Audit bez treści:** audit zapisuje tylko pola znane jako nie-treść (narzędzie, współrzędne, przyciski, liczniki, wynik); `text`, `task_id`, `who`, `keys`, `combo` i każde nowe pole tekstowe jako długość + SHA-256. `redact_text = false` zostaje jako świadoma decyzja użytkownika do debugowania. Kryterium: test jednostkowy na każde narzędzie z polami tekstowymi.
-- **Konwencje jak w open_mess:** `AGENTS.md` (zasady dla agentów, w tym zasady linii z „Kierunek”), README po angielsku (SPEC i ROADMAP zostają po polsku, tak jak specy open_mess), `SECURITY.md` (ryzyko rezydualne z §12: BadUSB, UAC w trybie zgody), `CONTRIBUTING.md`, `cargo xtask ci`, gałąź `main`, PR z zielonym CI. Licencja dopiero z decyzją D-2.
+- **Konwencje jak w open_mess:** `AGENTS.md` (zasady dla agentów, w tym zasady linii z „Kierunek”), README po angielsku (SPEC i ROADMAP zostają po polsku, tak jak specy open_mess), `SECURITY.md` (ryzyko rezydualne z §12: BadUSB, UAC w trybie zgody), `CONTRIBUTING.md`, `cargo xtask ci`, gałąź `main`, PR z zielonym CI. Licencja MIT OR Apache-2.0 i `SECURITY.md` już są (D-2).
 - **Jeden agent, oba produkty (dokument dla użytkownika):** jak podłączyć oba serwery MCP do jednego agenta; do wiadomości zawsze narzędzia open_mess, nigdy klikanie w oficjalnego klienta komunikatora przez espmouse; granica uprawnień: uprawnienia open_mess obejmują tylko open_mess, a espmouse daje agentowi to, co pulpit daje użytkownikowi, poza oknami chronionymi (M10) i pulpitem bezpiecznym (§7.3). Wersja skrócona trafia do README obu projektów.
 - **Flasher:** na razie sprawdzona ścieżka `esptool` z paczki. ESP Web Tools wymaga strony HTTPS z plikami firmware i CORS, więc wchodzi dopiero z publicznym wydaniem.
 - **Kryterium:** CI zielone dla taga; paczka ma komplet części firmware z właściwymi offsetami; pobrana paczka na Windows 11 przechodzi `espmouse status`, `selftest` 23/23 i `tools/hil_m5.py` 11/11 po aktualizacji firmware przez użytkownika. Notatki wydania oznaczają Windows 10 i wiele monitorów jako niezweryfikowane.
@@ -162,7 +162,7 @@ Dyktowanie z v2 SPEC (mikrofon INMP441 na płytce + whisper.cpp w hoście) dublo
 ## Publiczne wydanie (po M6-M9, tylko na decyzję D-2)
 
 - Własny PID z `espressif/usb-pids` zamiast testowego PID Espressif (§5.2).
-- Licencja wybrana w D-2.
+- Licencja: MIT OR Apache-2.0 (D-2, zrobione).
 - Flasher ESP Web Tools na GitHub Pages.
 - Podpis `.exe` (np. Azure Trusted Signing) dopiero przy szerszej dystrybucji; podpis nie gwarantuje braku ostrzeżenia SmartScreen dla nowego pliku.
 - Pipeline wydania wzorowany na open_mess (`.specs/2026-10-28-release-pipeline.md` w open_mess).
@@ -193,5 +193,5 @@ Dyktowanie z v2 SPEC (mikrofon INMP441 na płytce + whisper.cpp w hoście) dublo
 - **D-1 - nazwa (rozstrzygnięte 2026-11-30):** espmouse przechodzi na `open_hands` (L1), repozytorium rodziny to `SychPL/open_tools`.
 - **D-5 - ochrona ograniczona.** Tylko gdy M10a wykaże, że strażnik chronionych okien jest niewykonalny: czy przyjmujesz ochronę ograniczoną do opisanej granicy (wtedy L3 rusza z ostrzeżeniem w hubie), czy L3 czeka na inne rozwiązanie zgody.
 - **D-4 - hub (rozstrzygnięte 2026-11-30):** osobny program rodziny z jedną ikoną w zasobniku, do którego dokładają się kolejne serwery MCP.
-- **D-2 - publiczność i licencja.** open_mess jest publiczne (MIT/Apache). espmouse jest dziś prywatne. Publiczne wydanie wymaga wyboru licencji (np. ta sama MIT/Apache) i uruchamia sekcję „Publiczne wydanie”.
+- **D-2 - publiczność i licencja (rozstrzygnięte 2026-11-30):** repozytorium jest publiczne, licencja jak w open_mess: MIT OR Apache-2.0 do wyboru.
 - **D-3 - dyktowanie.** Czy chcesz dyktowania poza rozmowami Teams (w dowolne okno), z jaką dokładnością i jakim akceptowalnym opóźnieniem. Bez tego M11 nie startuje.

@@ -97,3 +97,9 @@ oh uninstall [--dry-run]    remove the open_hands entries from the clients (the 
 - Hardware tests (they click and type only into their own window, `tools/hil_target.py`; do not touch the mouse meanwhile): `python tools/hil_m3.py [--long]`, `python tools/hil_m4.py`, `python tools/hil_m5.py` (presses "mute" an even number of times; saves and restores the clipboard), `python tools/leader_e2e.py`, `python tools/mcp_e2e.py`, `oh selftest`.
 - Needing a person: `python tools/hil_guards.py`, `python tools/hil_uac_probe.py`, `oh selftest --boot`.
 - Release: `firmware\build.ps1`, then `tools\release.ps1` → `dist\`.
+
+## Licence
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Security reports: [SECURITY.md](SECURITY.md).
+
+open_hands is an independent project, part of the open_* family with [open_mess](https://github.com/SychPL/open_mess). It is not affiliated with or endorsed by Espressif, Microsoft or Anthropic. The USB VID/PID (303A:4E54) is from Espressif's range for prototypes; a release for other people's devices needs its own PID.
