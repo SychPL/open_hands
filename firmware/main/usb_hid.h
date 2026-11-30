@@ -7,10 +7,10 @@
 
 #include <atomic>
 
-namespace espmouse {
+namespace open_hands {
 namespace usb {
 
-// Installs TinyUSB with the espmouse descriptors. `on_rx` gets CDC bytes (TinyUSB task).
+// Installs TinyUSB with the open_hands descriptors. `on_rx` gets CDC bytes (TinyUSB task).
 void init(void (*on_rx)(const uint8_t* data, size_t len));
 
 bool mounted();
@@ -41,4 +41,4 @@ Send send_kbd(uint8_t mods, const uint8_t keys[6], const std::atomic<uint32_t>* 
 Send send_consumer(uint16_t usage, const std::atomic<uint32_t>* cancel_gen, uint32_t gen);
 
 }  // namespace usb
-}  // namespace espmouse
+}  // namespace open_hands

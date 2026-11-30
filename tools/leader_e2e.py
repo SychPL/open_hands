@@ -1,8 +1,8 @@
-"""Leader election through several `espmouse mcp` processes (SPEC 7.3): one leader owns the
+"""Leader election through several `oh mcp` processes (SPEC 7.3): one leader owns the
 board, the others go through its pipe; lease, release by another client, held input and
 the leader dying mid-action. Buttons are pressed only over tools/hil_target.py.
 
-    python tools/leader_e2e.py [path/to/espmouse.exe]   (default: the debug build)
+    python tools/leader_e2e.py [path/to/oh.exe]   (default: the debug build)
 """
 import threading, time
 from hil_m3 import Mcp, Target, check, ev

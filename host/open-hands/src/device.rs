@@ -1,12 +1,12 @@
-//! Link to the espmouse firmware over its CDC port (SPEC 6.5, 7.3 "Urządzenie").
+//! Link to the open_hands firmware over its CDC port (SPEC 6.5, 7.3 "Urządzenie").
 //!
 //! A reader thread decodes frames and routes replies to the waiting call by seq; events are
 //! queued. A ping thread keeps the firmware watchdog fed (every wd_ms/4) while `pinging`
 //! is on. `call` implements the stop-and-wait rules: retransmit the same seq on timeout
 //! (max 2), extend on IN_PROGRESS, report `Uncertain` instead of guessing.
 
-use espmouse_proto::cmd::{code, Command, Event, HelloInfo, Reply, Status, PROTO};
-use espmouse_proto::frame::{Decoder, Frame};
+use open_hands_proto::cmd::{code, Command, Event, HelloInfo, Reply, Status, PROTO};
+use open_hands_proto::frame::{Decoder, Frame};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotFound => write!(f, "device_not_found: no espmouse ({VID:04X}:{PID:04X}) port"),
+            Error::NotFound => write!(f, "device_not_found: no open_hands ({VID:04X}:{PID:04X}) port"),
             Error::Io(e) => write!(f, "io: {e}"),
             Error::Uncertain => write!(f, "device_timeout: outcome uncertain"),
             Error::Incompatible(p) => write!(f, "firmware_incompatible: proto {p}"),

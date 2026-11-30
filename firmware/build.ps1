@@ -1,9 +1,9 @@
 #Requires -Version 7
-# Build / flash the espmouse firmware with the ESP-IDF that PlatformIO installed in
+# Build / flash the open_hands firmware with the ESP-IDF that PlatformIO installed in
 # %USERPROFILE%\.platformio (CMake + Ninja directly: the PlatformIO venv has no PyYAML
 # for idf.py, while the CMake build and the component manager work).
 #   .\build.ps1                     build
-#   .\build.ps1 -Port COM12 -Flash  build + flash. Once espmouse owns the USB port, flashing
+#   .\build.ps1 -Port COM12 -Flash  build + flash. Once open_hands owns the USB port, flashing
 #                                   needs download mode: hold BOOT, press RESET, use the
 #                                   port that appears (303A:1001).
 param(
@@ -22,7 +22,7 @@ $esptool = Join-Path $pkg 'tool-esptool\esptool.exe'
 
 $env:IDF_PATH = Join-Path $pkg 'framework-espidf'
 $env:IDF_PYTHON_ENV_PATH = $venv.FullName
-$env:ESPMOUSE_ESPTOOL_DIR = Join-Path $pkg 'tool-esptool'
+$env:OPEN_HANDS_ESPTOOL_DIR = Join-Path $pkg 'tool-esptool'
 $env:ESP_ROM_ELF_DIR = Join-Path $pkg 'tool-esp-rom-elfs'  # only for the generated gdbinit
 $env:ESPTOOL_WRAPPER = Join-Path $PSScriptRoot '..\tools\esptool_wrapper.py'
 $env:PATH = @(
@@ -42,7 +42,7 @@ if (-not (Test-Path (Join-Path $build 'build.ninja'))) {
 }
 cmake --build $build
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-Write-Host "Firmware: $build\espmouse.bin"
+Write-Host "Firmware: $build\open_hands.bin"
 
 if ($Flash) {
   if (-not $Port) { throw 'Podaj -Port COMx' }

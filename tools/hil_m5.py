@@ -1,9 +1,9 @@
-"""M5 hardware test through `espmouse mcp`: esp_media (Consumer Control, seen through Raw
+"""M5 hardware test through `oh mcp`: esp_media (Consumer Control, seen through Raw
 Input) and esp_paste into tools/hil_target.py.
 
-    python tools/hil_m5.py [path/to/espmouse.exe]   (default: the debug build)
+    python tools/hil_m5.py [path/to/oh.exe]   (default: the debug build)
 
-Needs firmware 0.3.0 and the COM port free (this script's espmouse becomes the leader; the
+Needs firmware 0.3.0 and the COM port free (this script's open_hands becomes the leader; the
 paste part needs that, because the leader's config decides whether esp_paste is on).
 Media: mute is pressed an even number of times, so the mute state ends as it started.
 Paste replaces the clipboard: the script saves every format first and puts them back after;
@@ -52,7 +52,7 @@ class RAWINPUTHEADER(C.Structure):
 
 
 class Consumer:
-    """Raw Input of Consumer Control collections (page 0x0C) from espmouse only, on a message
+    """Raw Input of Consumer Control collections (page 0x0C) from open_hands only, on a message
     window of our own; `usages` = the usage of every report, 0 = released."""
 
     def __init__(self):
@@ -84,9 +84,9 @@ class Consumer:
 
     def _run(self):
         self.cb = WNDPROC(self._proc)
-        wc = WNDCLASSW(lpfnWndProc=self.cb, lpszClassName="espmouse_hil_m5", hInstance=k.GetModuleHandleW(None))
+        wc = WNDCLASSW(lpfnWndProc=self.cb, lpszClassName="open_hands_hil_m5", hInstance=k.GetModuleHandleW(None))
         u.RegisterClassW(C.byref(wc))
-        self.hwnd = u.CreateWindowExW(0, "espmouse_hil_m5", "", 0, 0, 0, 0, 0, W.HWND(-3), None, wc.hInstance, None)
+        self.hwnd = u.CreateWindowExW(0, "open_hands_hil_m5", "", 0, 0, 0, 0, 0, W.HWND(-3), None, wc.hInstance, None)
         dev = RAWINPUTDEVICE(0x0C, 0x01, 0x100, self.hwnd)  # RIDEV_INPUTSINK
         u.RegisterRawInputDevices(C.byref(dev), 1, C.sizeof(dev))
         self.ready.set()
@@ -248,19 +248,19 @@ def paste(t, cons):
         print(f"  (skipped: {saved}; copy some plain text or an image-free selection and run again)")
         return
     # a copy on disk until the clipboard is back, whatever happens to this process
-    backup = os.path.join(tempfile.gettempdir(), "espmouse_hil_m5_clipboard.pickle")
+    backup = os.path.join(tempfile.gettempdir(), "open_hands_hil_m5_clipboard.pickle")
     with open(backup, "wb") as f:
         pickle.dump(saved, f)
     text = "Zażółć gęślą jaźń 😀 中文 ê ~/.claude [x]{y} Ł"
-    os.environ["ESPMOUSE_PASTE_ENABLED"] = "true"
+    os.environ["OPEN_HANDS_PASTE_ENABLED"] = "true"
     try:
         m = Mcp(name="m5 paste")
     finally:
-        del os.environ["ESPMOUSE_PASTE_ENABLED"]
+        del os.environ["OPEN_HANDS_PASTE_ENABLED"]
     try:
         s, _, _ = m.tool("esp_status")
         if s["ipc"]["role"] != "leader" or s["config"]["values"].get("paste_enabled") is not True:
-            print("  (skipped: another espmouse is the leader; its config decides)")
+            print("  (skipped: another open_hands is the leader; its config decides)")
             return
         c = m.tool("esp_control", operation="begin", task_id="hil m5 paste")[0]["control_id"]
         e = t.rect["entry"]

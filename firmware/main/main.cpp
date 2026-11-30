@@ -2,6 +2,6 @@
 #include "usb_hid.h"
 
 extern "C" void app_main(void) {
-    espmouse::usb::init(&espmouse::engine::on_cdc_rx);
-    espmouse::engine::start();
+    open_hands::usb::init(&open_hands::engine::on_cdc_rx);
+    open_hands::engine::start();
 }

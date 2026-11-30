@@ -1,12 +1,12 @@
-"""End-to-end test of `espmouse mcp` over stdio (moves the real cursor, no clicks).
+"""End-to-end test of `oh mcp` over stdio (moves the real cursor, no clicks).
 
-    python tools/mcp_e2e.py [path/to/espmouse.exe]   (default: host/target/debug/espmouse.exe)
+    python tools/mcp_e2e.py [path/to/oh.exe]   (default: host/target/debug/oh.exe)
 
 The COM port is exclusive: nothing else (an MCP session that already used esp_* tools,
-espmouse selftest) may hold it while this runs.
+oh selftest) may hold it while this runs.
 """
 import json, os, subprocess, sys, time
-exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "host", "target", "debug", "espmouse.exe")
+exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "host", "target", "debug", "oh.exe")
 p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
 n = 0
 def rpc(method, params=None, notify=False):

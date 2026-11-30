@@ -14,12 +14,12 @@ import ctypes, json, sys, threading, tkinter as tk
 ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor: Tk coordinates = physical px
 x, y, w, h = (int(v) for v in sys.argv[1:5]) if len(sys.argv) >= 5 else (300, 300, 600, 400)
 root = tk.Tk()
-root.title("espmouse HIL target")
+root.title("open_hands HIL target")
 root.geometry(f"{w}x{h}+{x}+{y}")
 root.attributes("-topmost", True)
 c = tk.Canvas(root, width=w, height=h, bg="#203040", highlightthickness=0)
 c.pack(fill="both", expand=True)
-msg = c.create_text(w // 2, h // 2, text="espmouse HIL target - do not touch", fill="white",
+msg = c.create_text(w // 2, h // 2, text="open_hands HIL target - do not touch", fill="white",
                     font=("Segoe UI", 18, "bold"), width=w - 40, justify="center")
 
 

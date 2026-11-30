@@ -12,7 +12,7 @@ fn esp() -> (Arc<Esp>, SimPort) {
 }
 
 /// `fw` sets up the simulated firmware before HELLO (e.g. an older version).
-fn esp_with(fw: impl FnOnce(&mut espmouse_proto::device::Device)) -> (Arc<Esp>, SimPort) {
+fn esp_with(fw: impl FnOnce(&mut open_hands_proto::device::Device)) -> (Arc<Esp>, SimPort) {
     let port = SimPort::new();
     fw(&mut port.0.lock().unwrap().fw);
     let mut d = Device::with_port(Box::new(port.clone())).unwrap();
@@ -197,7 +197,7 @@ fn media_is_one_consumer_command_and_needs_firmware_0_3() {
 
     let (old, port) = esp_with(|fw| {
         fw.fw = [0, 2, 0];
-        fw.caps = espmouse_proto::cmd::CAPS_V1;
+        fw.caps = open_hands_proto::cmd::CAPS_V1;
     });
     let c = begin(&old, 1);
     port.clear();
@@ -209,7 +209,7 @@ fn media_is_one_consumer_command_and_needs_firmware_0_3() {
 #[test]
 fn paste_is_off_unless_enabled() {
     // config.toml default (the tests never write the real clipboard)
-    assert!(!crate::config::get().paste_enabled, "run the tests without ESPMOUSE_PASTE_ENABLED");
+    assert!(!crate::config::get().paste_enabled, "run the tests without OPEN_HANDS_PASTE_ENABLED");
     let (esp, port) = esp();
     let c = begin(&esp, 1);
     port.clear();

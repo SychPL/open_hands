@@ -1,11 +1,11 @@
-// espmouse device engine: sessions, action slot, execution and safety (SPEC 5.4-5.6, 6).
+// open_hands device engine: sessions, action slot, execution and safety (SPEC 5.4-5.6, 6).
 // The rules match the Rust simulator host/proto/src/device.rs.
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
-namespace espmouse {
+namespace open_hands {
 namespace engine {
 
 // Creates the rx, exec and safety tasks. Call once after usb::init.
@@ -15,4 +15,4 @@ void start();
 void on_cdc_rx(const uint8_t* data, size_t len);
 
 }  // namespace engine
-}  // namespace espmouse
+}  // namespace open_hands

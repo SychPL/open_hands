@@ -23,7 +23,7 @@
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
-#include "espmouse/protocol.h"
+#include "open_hands/protocol.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
@@ -31,7 +31,7 @@
 #include "sdkconfig.h"
 #include "usb_hid.h"
 
-namespace espmouse {
+namespace open_hands {
 namespace engine {
 
 using namespace proto;
@@ -42,7 +42,7 @@ const char* TAG = "engine";
 
 enum AbortReason : uint8_t { kAbortCmd = 1, kBoot = 2, kWatchdog = 3, kMaxHold = 4, kUsb = 5, kNewSession = 6 };
 constexpr uint8_t kFaultNeutral = 1;
-constexpr uint8_t kFwVersion[3] = {0, 3, 0};
+constexpr uint8_t kFwVersion[3] = {0, 3, 1};
 
 struct Slot {
     bool used;
@@ -597,7 +597,7 @@ void rx_task(void*) {
 
 void safety_task(void*) {
     esp_task_wdt_add(nullptr);
-    const gpio_num_t boot = static_cast<gpio_num_t>(CONFIG_ESPMOUSE_BOOT_GPIO);
+    const gpio_num_t boot = static_cast<gpio_num_t>(CONFIG_OPEN_HANDS_BOOT_GPIO);
     int raw_prev = 1, stable = 1, same = 0;
     uint32_t press_start = 0;
     bool pressed = false, armed_by_hold = false;
@@ -671,7 +671,7 @@ void safety_task(void*) {
                 if (n_ev < 4) evs[n_ev++] = make_event(code::kEvtWatchdog, S.buttons, S.mods);
                 request_cancel(kWatchdog);
                 S.last_rx = now;  // fire again only after another full period if neutral failed
-            } else if (S.held_n && longest_hold(now) >= CONFIG_ESPMOUSE_MAX_HOLD_MS) {
+            } else if (S.held_n && longest_hold(now) >= CONFIG_OPEN_HANDS_MAX_HOLD_MS) {
                 if (n_ev < 4) evs[n_ev++] = make_event(code::kEvtMaxHold, S.buttons, S.mods);
                 request_cancel(kMaxHold);
                 for (uint8_t i = 0; i < S.held_n; i++) S.held[i].since = now;
@@ -686,7 +686,7 @@ bool armed_after_reset(esp_reset_reason_t r) {
         case ESP_RST_POWERON:
         case ESP_RST_EXT:
         case ESP_RST_SW:
-        case ESP_RST_USB: return CONFIG_ESPMOUSE_ARMED_ON_POWERON;
+        case ESP_RST_USB: return CONFIG_OPEN_HANDS_ARMED_ON_POWERON;
         default: return false;  // panic, watchdogs, brownout, ...: start disarmed (SPEC 5.5)
     }
 }
@@ -712,7 +712,7 @@ void start() {
     esp_efuse_mac_get_default(S.mac);
 
     gpio_config_t io = {};
-    io.pin_bit_mask = 1ULL << CONFIG_ESPMOUSE_BOOT_GPIO;
+    io.pin_bit_mask = 1ULL << CONFIG_OPEN_HANDS_BOOT_GPIO;
     io.mode = GPIO_MODE_INPUT;
     io.pull_up_en = GPIO_PULLUP_ENABLE;
     gpio_config(&io);
@@ -720,9 +720,9 @@ void start() {
     xTaskCreate(exec_task, "exec", 4096, nullptr, 6, &g_exec);
     xTaskCreate(rx_task, "rx", 4096, nullptr, 5, nullptr);
     xTaskCreate(safety_task, "safety", 4096, nullptr, 7, nullptr);
-    ESP_LOGI(TAG, "espmouse fw %u.%u.%u, reset reason %d, %s", kFwVersion[0], kFwVersion[1], kFwVersion[2],
+    ESP_LOGI(TAG, "open_hands fw %u.%u.%u, reset reason %d, %s", kFwVersion[0], kFwVersion[1], kFwVersion[2],
              static_cast<int>(rr), S.armed ? "armed" : "DISARMED");
 }
 
 }  // namespace engine
-}  // namespace espmouse
+}  // namespace open_hands

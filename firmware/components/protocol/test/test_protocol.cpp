@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-#include "espmouse/protocol.h"
+#include "open_hands/protocol.h"
 #include "frames_vectors.h"
 
-using namespace espmouse::proto;
+using namespace open_hands::proto;
 
 static int g_failures = 0;
 static int g_checks = 0;

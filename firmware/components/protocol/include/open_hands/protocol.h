@@ -1,4 +1,4 @@
-// espmouse frame protocol (SPEC.md section 6) for the firmware.
+// open_hands frame protocol (SPEC.md section 6) for the firmware.
 // No allocation, no exceptions, no ESP-IDF dependency: the same file compiles on the
 // host for tests (test/run_tests.*) against testvectors/frames_vectors.h, which the Rust
 // implementation (host/proto) generates.
@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace espmouse {
+namespace open_hands {
 namespace proto {
 
 constexpr uint8_t kVersion = 0x02;
@@ -169,4 +169,4 @@ size_t build_reply(uint8_t cmd, Status st, bool duplicate, const uint8_t* data, 
 size_t build_event(uint8_t kind, const uint8_t* data, size_t len, uint16_t session, uint8_t* wire, size_t cap);
 
 }  // namespace proto
-}  // namespace espmouse
+}  // namespace open_hands

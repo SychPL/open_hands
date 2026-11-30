@@ -1,10 +1,10 @@
-#include "espmouse/protocol.h"
+#include "open_hands/protocol.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-namespace espmouse {
+namespace open_hands {
 namespace proto {
 
 uint16_t crc16(const uint8_t* data, size_t len) {
@@ -445,4 +445,4 @@ size_t build_event(uint8_t kind, const uint8_t* data, size_t len, uint16_t sessi
 }
 
 }  // namespace proto
-}  // namespace espmouse
+}  // namespace open_hands

@@ -232,16 +232,16 @@ pub fn os_held() -> (u8, u8) {
 pub enum Guard {
     DesktopSwitch,
     Foreground,
-    /// Raw Input from a keyboard or mouse that is not espmouse (synthetic input is ignored).
+    /// Raw Input from a keyboard or mouse that is not open_hands (synthetic input is ignored).
     UserInput,
 }
 
 static GUARD: OnceLock<Box<dyn Fn(Guard) + Send + Sync>> = OnceLock::new();
 
-/// Guard trace on stderr when ESPMOUSE_GUARD_LOG is set (HIL debugging).
+/// Guard trace on stderr when OPEN_HANDS_GUARD_LOG is set (HIL debugging).
 fn log(a: std::fmt::Arguments) {
     static ON: OnceLock<bool> = OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("ESPMOUSE_GUARD_LOG").is_some()) {
+    if *ON.get_or_init(|| std::env::var_os("OPEN_HANDS_GUARD_LOG").is_some()) {
         eprintln!("[guard] {a}");
     }
 }
@@ -253,7 +253,7 @@ pub fn start_guards(on: impl Fn(Guard) + Send + Sync + 'static) {
         return;
     }
     std::thread::spawn(|| unsafe {
-        let name: Vec<u16> = "espmouse_guard\0".encode_utf16().collect();
+        let name: Vec<u16> = "open_hands_guard\0".encode_utf16().collect();
         let inst = GetModuleHandleW(std::ptr::null());
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.lpfnWndProc = Some(guard_wndproc);
@@ -283,11 +283,11 @@ unsafe extern "system" fn guard_winevent(_: HWINEVENTHOOK, event: u32, _: HWND, 
 }
 
 thread_local! {
-    /// Raw Input device handle -> is espmouse (by VID/PID in the device name).
+    /// Raw Input device handle -> is open_hands (by VID/PID in the device name).
     static OURS: std::cell::RefCell<HashMap<usize, bool>> = Default::default();
 }
 
-fn is_espmouse(h: HANDLE) -> bool {
+fn is_open_hands(h: HANDLE) -> bool {
     OURS.with(|m| {
         *m.borrow_mut().entry(h as usize).or_insert_with(|| {
             let mut buf = [0u16; 512];
@@ -295,7 +295,7 @@ fn is_espmouse(h: HANDLE) -> bool {
             let got = unsafe { GetRawInputDeviceInfoW(h, RIDI_DEVICENAME, buf.as_mut_ptr().cast(), &mut n) };
             let name = String::from_utf16_lossy(&buf[..(got as usize).min(buf.len())]).to_uppercase();
             let ours = name.contains(&format!("VID_{:04X}&PID_{:04X}", crate::device::VID, crate::device::PID));
-            log(format_args!("raw input device {h:?} = {name} (espmouse: {ours})"));
+            log(format_args!("raw input device {h:?} = {name} (open_hands: {ours})"));
             ours
         })
     })
@@ -307,7 +307,7 @@ unsafe extern "system" fn guard_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
         let mut size = size_of::<RAWINPUTHEADER>() as u32;
         let got = unsafe { GetRawInputData(l as HRAWINPUT, RID_HEADER, (&mut hdr as *mut RAWINPUTHEADER).cast(), &mut size, size) };
         log(format_args!("WM_INPUT type {} device {:?}", hdr.dwType, hdr.hDevice));
-        if got != u32::MAX && !hdr.hDevice.is_null() && !is_espmouse(hdr.hDevice) {
+        if got != u32::MAX && !hdr.hDevice.is_null() && !is_open_hands(hdr.hDevice) {
             if let Some(on) = GUARD.get() {
                 on(Guard::UserInput);
             }

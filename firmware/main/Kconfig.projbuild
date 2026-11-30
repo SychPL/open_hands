@@ -1,17 +1,17 @@
-menu "espmouse"
+menu "open_hands"
 
-    config ESPMOUSE_BOOT_GPIO
+    config OPEN_HANDS_BOOT_GPIO
         int "Emergency stop button GPIO (active low, internal pull-up)"
         default 0
 
-    config ESPMOUSE_ARMED_ON_POWERON
+    config OPEN_HANDS_ARMED_ON_POWERON
         bool "Start armed after a normal reset (power-on, RESET button, software, USB)"
         default y
         help
             After a crash reset (panic, watchdog, brownout, ...) the device always starts
             disarmed; re-arming needs BOOT held for 2 s (SPEC 5.5).
 
-    config ESPMOUSE_MAX_HOLD_MS
+    config OPEN_HANDS_MAX_HOLD_MS
         int "Max hold: release inputs held longer than this (ms)"
         default 30000
         range 1000 120000

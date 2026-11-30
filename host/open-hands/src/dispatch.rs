@@ -8,7 +8,7 @@ use crate::device::{find_port, Device, Error as DevError};
 use crate::screen::{self, Axis, GRID};
 use crate::keymap;
 use crate::win::{self, Guard, Monitor, Rect};
-use espmouse_proto::cmd::{Command, Event, Reply, Status, StatusInfo, CAPS_CONSUMER, TYPE_MAX_PAIRS};
+use open_hands_proto::cmd::{Command, Event, Reply, Status, StatusInfo, CAPS_CONSUMER, TYPE_MAX_PAIRS};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -71,7 +71,7 @@ fn uncertain(message: String) -> Fail {
 fn dev_fail(e: DevError) -> Fail {
     match e {
         DevError::NotFound | DevError::Io(_) => fail("device_not_found", e.to_string(), true)
-            .hint("Connect the espmouse board (or close the program holding its COM port)."),
+            .hint("Connect the open_hands board (or close the program holding its COM port)."),
         DevError::Incompatible(_) => fail("firmware_incompatible", e.to_string(), false).hint("Update the firmware."),
         DevError::Uncertain => uncertain(e.to_string()),
     }
@@ -176,9 +176,9 @@ struct Calib {
     verified: bool,
 }
 
-/// `%LOCALAPPDATA%\espmouse` (SPEC 7.3): calibration, leader lock and leader.json.
+/// `%LOCALAPPDATA%\open_hands` (SPEC 7.3): calibration, leader lock and leader.json.
 pub fn data_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("espmouse")
+    std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("open_hands")
 }
 
 fn load_calibs() -> Vec<Calib> {
@@ -1151,7 +1151,7 @@ impl Esp {
         }
         if d.hello.as_ref().is_none_or(|h| h.caps & CAPS_CONSUMER == 0) {
             return Err(fail("firmware_incompatible", "the firmware has no media keys (Consumer Control)", false)
-                .hint("Ask the user to flash espmouse firmware 0.3.0 or newer."));
+                .hint("Ask the user to flash open_hands firmware 0.3.0 or newer."));
         }
         self.call(d, &Command::Consumer { usage: a.key.usage(), count, hold_ms: 30 })?;
         Ok(json!({

@@ -1,5 +1,5 @@
-//! Leader election and IPC (SPEC 7.3, D7, D8). The first `espmouse mcp` that opens
-//! `%LOCALAPPDATA%\espmouse\leader.lock` exclusively owns the device and serves the other
+//! Leader election and IPC (SPEC 7.3, D7, D8). The first `oh mcp` that opens
+//! `%LOCALAPPDATA%\open_hands\leader.lock` exclusively owns the device and serves the other
 //! processes over a named pipe: random name published in leader.json, DACL for the user's
 //! SID only, remote clients rejected; clients check that the pipe server runs as the same
 //! user. Wire format: one JSON object per line.
@@ -94,7 +94,7 @@ fn instance(name: &str, first: bool, sa: &UserOnly) -> std::io::Result<NamedPipe
 /// ids start at 1 (0 is the leader's own stdio client).
 pub fn serve(esp: Arc<Esp>) -> std::io::Result<()> {
     let sa = user_only().ok_or_else(|| std::io::Error::other("cannot build the pipe security descriptor"))?;
-    let name = format!(r"\\.\pipe\espmouse-{}", token());
+    let name = format!(r"\\.\pipe\open_hands-{}", token());
     let mut server = instance(&name, true, &sa)?;
     save_atomic("leader.json", json!({"pipe": name, "pid": std::process::id()}).to_string().as_bytes())?;
     tokio::spawn(async move {

@@ -1,4 +1,4 @@
-//! Audit log (SPEC 7.3): `%LOCALAPPDATA%\espmouse\audit.jsonl`, one line per tool call that
+//! Audit log (SPEC 7.3): `%LOCALAPPDATA%\open_hands\audit.jsonl`, one line per tool call that
 //! the leader runs (esp_status excepted): time, client, tool, arguments, outcome, duration.
 //! esp_type and esp_paste text is replaced by its length and SHA-256 when `redact_text` is on. Rotation:
 //! past 10 MB the file becomes .1 (.1 becomes .2, the old .2 goes), so at most 3 files.
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn rotation_keeps_three_files() {
-        let dir = std::env::temp_dir().join(format!("espmouse-audit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("open_hands-audit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("audit.jsonl");
         let big = "x".repeat(MAX as usize / 2) + "\n";

@@ -1,4 +1,4 @@
-# espmouse - sprzętowa mysz i klawiatura dla agentów AI na ESP32-S3
+# open_hands (dawniej espmouse) - sprzętowa mysz i klawiatura dla agentów AI na ESP32-S3
 
 **Status:** draft v0.2 (po review Codex r0) · **Autor:** Mateusz + Claude · **Data:** 2026-11-29
 **Wzorzec:** [SonicloudTech/mouse-mcp](https://github.com/SonicloudTech/mouse-mcp) (uMouse MCP, shared-v2)
@@ -743,6 +743,35 @@ Plan od 2026-11-30 (M6 i dalej, linia produktów z open_mess) jest w `ROADMAP.md
 - **Stan (2026-11-30): zrobione na Windows 11.** Firmware 0.3.0 wgrany. `cargo test` (36 testów hosta + proto + wektory), testy C++ protokołu 196/196, clippy bez ostrzeżeń. Na płytce: `tools/hil_m5.py` 11/11, regresja `hil_m4` 15/15, `hil_m3` 25/25, `espmouse selftest` 23/23; `install --dry-run` i `uninstall --dry-run` na prawdziwym profilu. Wersja hosta 0.3.0, paczka `dist\espmouse-0.3.0.zip`.
   - Review Codex: spec-r1 7 znalezisk (4×P1, 3×P2), kod r1 4 (3×P1, 1×P2), r2 3×P1, r3 1×P1, r4 APPROVE; wszystkie poprawione (kontrola treści schowka przed skrótem, bloki schowka przygotowane przed `EmptyClipboard`, kontrola konfliktu zapisu konfiguracji klienta, uninstall tylko własnych wpisów, ścieżki Claude Desktop MSIX, zakres `User` w `claude mcp get`, binarka kopiowana najpierw do `.new`, HIL chroniący schowek i stan wyciszenia użytkownika).
   - Odkrycie: Windows zamienia klawisze Consumer Control na wejście klawiatury z `hDevice = 0`, więc strażnik Raw Input ich nie bierze za użytkownika. Raz, zaraz po wgraniu firmware, wszystkie `esp_media` przerwał `user_interrupt` (najpewniej ruch użytkownika przy płytce); kolejne przebiegi czyste.
+
+### L1 - nazwa open_hands (ROADMAP.md, L1)
+
+**Cel:** espmouse staje się `open_hands`, członkiem rodziny z open_mess (konwencja z `AGENTS.md` open_mess). Działanie, protokół i narzędzia MCP bez zmian. Istniejąca instalacja (espmouse 0.2.0/0.3.0) przechodzi na nową nazwę bez utraty konfiguracji, kalibracji i audytu.
+
+**Nazwy:**
+
+| Element | Było | Jest |
+|---|---|---|
+| repozytorium, gałąź | `SychPL/espmouse`, `master` | `SychPL/open_hands` (GitHub przekierowuje starą nazwę), `main` |
+| crate'y (katalogi) | `espmouse` (`host/espmouse`), `espmouse-proto` | `open-hands` (`host/open-hands`), `open-hands-proto` |
+| plik wykonywalny | `espmouse.exe` | `oh.exe` |
+| zmienne | `ESPMOUSE_<KLUCZ>`, `ESPMOUSE_GUARD_LOG`, `ESPMOUSE_FUZZ_*`, `ESPMOUSE_ESPTOOL_DIR` | `OPEN_HANDS_*` |
+| konfiguracja | `%APPDATA%\espmouse\config.toml` | `%APPDATA%\open_hands\config.toml` |
+| dane | `%LOCALAPPDATA%\espmouse\` (`calibration.json`, `audit.jsonl*`, `leader.lock`, `leader.json`) | `%LOCALAPPDATA%\open_hands\` |
+| program | `%LOCALAPPDATA%\espmouse\bin\espmouse.exe` | `%LOCALAPPDATA%\open_hands\bin\oh.exe` |
+| pipe lidera | `\\.\pipe\espmouse-<128 bit>` | `\\.\pipe\open_hands-<128 bit>` |
+| serwer MCP (wpis w kliencie, `serverInfo`) | `espmouse` | `open_hands` |
+| narzędzia MCP | `esp_*` | bez zmian (zmiana dopiero po teście klientów, ROADMAP L1) |
+| firmware | napisy USB `espmouse`, `espmouse control`, `espmouse hid`; `bcdDevice` 0x0101; Kconfig `ESPMOUSE_*`; przestrzeń nazw C++ `espmouse` | `open_hands`, `open_hands control`, `open_hands hid`; `bcdDevice` 0x0102 (Windows trzyma napisy w cache, §5.2); `OPEN_HANDS_*`; `open_hands` |
+| wersje | host 0.3.0, firmware 0.3.0 | host 0.3.1, firmware 0.3.1; protokół, VID/PID i caps bez zmian, więc host 0.3.1 działa z firmware 0.3.0 i odwrotnie |
+
+Stara nazwa zostaje tylko w historii (`spike/`, `.specs/review/`, rejestr i changelog SPEC).
+
+**Bez migracji (decyzja użytkownika 2026-11-30):** zmiana nazwy dzieje się przed pierwszym wydaniem, więc jedyną instalacją jest maszyna dewelopera. Stara wersja jest odinstalowywana ręcznie (wpis `espmouse` w klientach, procesy, foldery), a `oh install` instaluje nową od zera. Kod nie zna starej nazwy: nie czyta `ESPMOUSE_*`, nie kopiuje starych danych i nie rusza wpisów `espmouse`. Kalibracja powstaje od nowa przy pierwszym ruchu. Pierwsze dwie rundy recenzji specu (`.specs/review/codex-l1-spec-r*.md`) dotyczyły automatycznej migracji, z której zrezygnowano.
+
+**GitHub:** zmiana nazwy repozytorium na `SychPL/open_hands`, gałąź `main` (domyślna), zdalne `master` usunięte. Lokalny katalog roboczy zostaje (zmiana nazwy folderu to osobna decyzja użytkownika).
+
+**Testy:** `cargo test` i clippy, wektory przegenerowane, testy C++ protokołu, build firmware od zera. Na płytce: host 0.3.1 z firmware 0.3.0 (zgodność), potem firmware 0.3.1, Menedżer urządzeń pokazuje `open_hands`, `oh selftest` 23/23, `hil_m3.py`, `hil_m4.py`, `hil_m5.py` zielone na nowej binarce.
 
 ### Ryzyka
 

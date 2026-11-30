@@ -1,17 +1,17 @@
-"""M3 hardware test through `espmouse mcp`: clicks, drag, scroll, buttons, keys and guards,
+"""M3 hardware test through `oh mcp`: clicks, drag, scroll, buttons, keys and guards,
 all aimed at tools/hil_target.py (a topmost window of our own), so nothing else on the
 desktop is clicked or typed into.
 
-    python tools/hil_m3.py [--long] [path/to/espmouse.exe]   (default: the debug build)
+    python tools/hil_m3.py [--long] [path/to/oh.exe]   (default: the debug build)
 
---long adds the 30 s max-hold check. The COM port must be free (no other espmouse holding it).
+--long adds the 30 s max-hold check. The COM port must be free (no other open_hands holding it).
 """
 import ctypes, json, os, queue, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 LONG = "--long" in sys.argv
-EXE = args[0] if args else os.path.join(HERE, "..", "host", "target", "debug", "espmouse.exe")
+EXE = args[0] if args else os.path.join(HERE, "..", "host", "target", "debug", "oh.exe")
 
 
 class Mcp:
@@ -241,7 +241,7 @@ def run(box, t):
         r, err, ms = m.tool("esp_move", x=cx, y=cy, control_id=cid)
     finally:
         lctrl(False)
-    check("LCtrl held in the OS (not by espmouse) -> user_input_active after ~500 ms",
+    check("LCtrl held in the OS (not by open_hands) -> user_input_active after ~500 ms",
           err and r["error"] == "user_input_active" and "lctrl" in r["keys"] and 450 < ms < 1500, (r, ms))
     t.events()
     # rmcp drops the reply to a cancelled request (MCP), so the proof is the next action:
@@ -278,7 +278,7 @@ def run(box, t):
     m.tool("esp_control", operation="end", control_id=cid)
 
     print("calibration file")
-    path = os.path.join(os.environ["LOCALAPPDATA"], "espmouse", "calibration.json")
+    path = os.path.join(os.environ["LOCALAPPDATA"], "open_hands", "calibration.json")
     saved = json.load(open(path)) if os.path.exists(path) else []
     check("calibration.json has this device", any(":".join(f"{b:02x}" for b in c["mac"]) == st["device"]["mac"] for c in saved), saved)
     m.close()

@@ -1,4 +1,4 @@
-//! `%APPDATA%\espmouse\config.toml` plus `ESPMOUSE_<KEY>` environment overrides (SPEC 9).
+//! `%APPDATA%\open_hands\config.toml` plus `OPEN_HANDS_<KEY>` environment overrides (SPEC 9).
 //! A missing file means the defaults. A file or override that does not parse, has an
 //! unknown key or a value out of range is reported (esp_status `config_error`) and the
 //! defaults are used, so a typo can never switch a guard off.
@@ -62,16 +62,16 @@ const KEYS: [&str; 10] = [
 ];
 
 pub fn path() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("espmouse").join("config.toml")
+    std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("open_hands").join("config.toml")
 }
 
-/// ESPMOUSE_* variables that are not configuration keys.
-const OTHER_VARS: [&str; 4] = ["ESPMOUSE_GUARD_LOG", "ESPMOUSE_FUZZ_SECS", "ESPMOUSE_FUZZ_SEED", "ESPMOUSE_ESPTOOL_DIR"];
+/// OPEN_HANDS_* variables that are not configuration keys.
+const OTHER_VARS: [&str; 4] = ["OPEN_HANDS_GUARD_LOG", "OPEN_HANDS_FUZZ_SECS", "OPEN_HANDS_FUZZ_SEED", "OPEN_HANDS_ESPTOOL_DIR"];
 
-/// Parse a file's text and the overrides `env(KEY)`; `vars` are the names of all ESPMOUSE_*
+/// Parse a file's text and the overrides `env(KEY)`; `vars` are the names of all OPEN_HANDS_*
 /// variables set, so that a misspelt one is an error too. Err names what is wrong.
 fn parse(file: Option<&str>, env: impl Fn(&str) -> Option<String>, vars: &[String]) -> Result<Config, String> {
-    let known = |v: &String| OTHER_VARS.contains(&v.as_str()) || KEYS.iter().any(|k| *v == format!("ESPMOUSE_{}", k.to_ascii_uppercase()));
+    let known = |v: &String| OTHER_VARS.contains(&v.as_str()) || KEYS.iter().any(|k| *v == format!("OPEN_HANDS_{}", k.to_ascii_uppercase()));
     if let Some(v) = vars.iter().find(|v| !known(v)) {
         return Err(format!("unknown variable {v}"));
     }
@@ -80,8 +80,8 @@ fn parse(file: Option<&str>, env: impl Fn(&str) -> Option<String>, vars: &[Strin
         None => toml::Table::new(),
     };
     for k in KEYS {
-        let Some(v) = env(&format!("ESPMOUSE_{}", k.to_ascii_uppercase())) else { continue };
-        // a bare word that is not a TOML value is a string (ESPMOUSE_PORT=COM7)
+        let Some(v) = env(&format!("OPEN_HANDS_{}", k.to_ascii_uppercase())) else { continue };
+        // a bare word that is not a TOML value is a string (OPEN_HANDS_PORT=COM7)
         let v = format!("v = {v}").parse::<toml::Table>().ok().and_then(|mut t| t.remove("v")).unwrap_or(toml::Value::String(v));
         t.insert(k.into(), v);
     }
@@ -112,7 +112,7 @@ fn loaded() -> &'static (Config, Option<String>) {
         let file = std::fs::read_to_string(path()).ok();
         let vars: Vec<String> = std::env::vars_os()
             .filter_map(|(k, _)| k.into_string().ok())
-            .filter(|k| k.to_ascii_uppercase().starts_with("ESPMOUSE_"))
+            .filter(|k| k.to_ascii_uppercase().starts_with("OPEN_HANDS_"))
             .collect();
         match parse(file.as_deref(), |k| std::env::var(k).ok(), &vars) {
             Ok(c) => (c, None),
@@ -146,17 +146,17 @@ mod tests {
     #[test]
     fn a_misspelt_variable_is_an_error() {
         let vars = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let e = super::parse(None, env(&[]), &vars(&["ESPMOUSE_ALLOW_SECURE_DESTKOP"])).unwrap_err();
-        assert!(e.contains("ESPMOUSE_ALLOW_SECURE_DESTKOP"), "{e}");
-        assert!(super::parse(None, env(&[]), &vars(&["ESPMOUSE_GUARD_LOG", "ESPMOUSE_PORT"])).is_ok());
+        let e = super::parse(None, env(&[]), &vars(&["OPEN_HANDS_ALLOW_SECURE_DESTKOP"])).unwrap_err();
+        assert!(e.contains("OPEN_HANDS_ALLOW_SECURE_DESTKOP"), "{e}");
+        assert!(super::parse(None, env(&[]), &vars(&["OPEN_HANDS_GUARD_LOG", "OPEN_HANDS_PORT"])).is_ok());
     }
 
     #[test]
     fn defaults_file_and_overrides() {
         assert_eq!(parse(None, env(&[])), Ok(Config::default()));
-        let c = parse(Some("lease_idle_s = 60\nport = \"COM7\""), env(&[("ESPMOUSE_LEASE_IDLE_S", "120")])).unwrap();
+        let c = parse(Some("lease_idle_s = 60\nport = \"COM7\""), env(&[("OPEN_HANDS_LEASE_IDLE_S", "120")])).unwrap();
         assert_eq!((c.lease_idle_s, c.port.as_str(), c.tolerance_px), (120, "COM7", 1));
-        let c = parse(None, env(&[("ESPMOUSE_PORT", "COM9"), ("ESPMOUSE_ALLOW_ELEVATED_FOREGROUND", "true")])).unwrap();
+        let c = parse(None, env(&[("OPEN_HANDS_PORT", "COM9"), ("OPEN_HANDS_ALLOW_ELEVATED_FOREGROUND", "true")])).unwrap();
         assert_eq!((c.port.as_str(), c.allow_elevated_foreground), ("COM9", true));
     }
 
@@ -165,7 +165,7 @@ mod tests {
         assert!(parse(Some("allow_secure_destkop = true"), env(&[])).unwrap_err().contains("allow_secure_destkop"));
         assert!(parse(Some("watchdog_ms = 100"), env(&[])).unwrap_err().contains("watchdog_ms"));
         assert!(parse(Some("redact_text = \"no\""), env(&[])).is_err());
-        assert!(parse(None, env(&[("ESPMOUSE_TOLERANCE_PX", "-1")])).is_err());
+        assert!(parse(None, env(&[("OPEN_HANDS_TOLERANCE_PX", "-1")])).is_err());
         assert!(parse(Some("lease_idle_s = "), env(&[])).is_err());
     }
 }

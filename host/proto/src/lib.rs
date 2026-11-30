@@ -1,4 +1,4 @@
-//! espmouse frame protocol (SPEC.md section 6).
+//! open_hands frame protocol (SPEC.md section 6).
 //!
 //! * [`crc`] and [`cobs`]: byte-level helpers, no allocation.
 //! * [`frame`]: frame layout, wire encoding and a streaming decoder.

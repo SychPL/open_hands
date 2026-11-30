@@ -13,14 +13,14 @@
 #include "tinyusb_default_config.h"
 #include "tusb.h"
 
-namespace espmouse {
+namespace open_hands {
 namespace usb {
 
 namespace {
 
 constexpr uint16_t kVid = 0x303A;
 constexpr uint16_t kPid = 0x4E54;  // test PID until an official one (espressif/usb-pids)
-constexpr uint16_t kBcd = 0x0101;  // bump on every descriptor change (Windows caches them)
+constexpr uint16_t kBcd = 0x0102;  // bump on every descriptor change (Windows caches them)
 
 enum : uint8_t { RID_ABS = 1, RID_REL = 2, RID_KBD = 3, RID_CONSUMER = 4 };
 
@@ -118,7 +118,7 @@ const tusb_desc_device_t kDeviceDesc = {
 
 const char kLangId[] = {0x09, 0x04};
 char g_serial[13];
-const char* g_strings[] = {kLangId, "espmouse", "espmouse", g_serial, "espmouse control", "espmouse hid"};
+const char* g_strings[] = {kLangId, "open_hands", "open_hands", g_serial, "open_hands control", "open_hands hid"};
 
 void (*g_on_rx)(const uint8_t*, size_t) = nullptr;
 SemaphoreHandle_t g_tx_mu;
@@ -166,7 +166,7 @@ Send send_report(uint8_t id, const void* data, uint16_t len, const std::atomic<u
 }  // namespace
 
 }  // namespace usb
-}  // namespace espmouse
+}  // namespace open_hands
 
 // ---- TinyUSB HID callbacks (C linkage)
 
@@ -174,7 +174,7 @@ extern "C" {
 
 uint8_t const* tud_hid_descriptor_report_cb(uint8_t instance) {
     (void)instance;
-    return espmouse::usb::kReportDesc;
+    return open_hands::usb::kReportDesc;
 }
 
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type, uint8_t* buffer,
@@ -190,11 +190,11 @@ uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_t
 void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type, uint8_t const* buffer,
                            uint16_t bufsize) {
     (void)instance;
-    if (report_type != HID_REPORT_TYPE_OUTPUT || report_id != espmouse::usb::RID_KBD || bufsize == 0) return;
+    if (report_type != HID_REPORT_TYPE_OUTPUT || report_id != open_hands::usb::RID_KBD || bufsize == 0) return;
     // depending on the TinyUSB version the report ID may still be the first byte
     const uint8_t leds = bufsize >= 2 ? buffer[1] : buffer[0];
     // b0..b4 the LEDs, b7 = a LED report arrived since the host mounted us (SPEC 5.2)
-    espmouse::usb::g_kbd_leds.store(static_cast<uint8_t>((leds & 0x1F) | 0x80));
+    open_hands::usb::g_kbd_leds.store(static_cast<uint8_t>((leds & 0x1F) | 0x80));
 }
 
 
@@ -202,12 +202,12 @@ void tud_hid_report_complete_cb(uint8_t instance, uint8_t const* report, uint16_
     (void)instance;
     (void)report;
     (void)len;
-    espmouse::usb::g_completed.fetch_add(1);
+    open_hands::usb::g_completed.fetch_add(1);
 }
 
 }  // extern "C"
 
-namespace espmouse {
+namespace open_hands {
 namespace usb {
 
 void init(void (*on_rx)(const uint8_t*, size_t)) {
@@ -290,4 +290,4 @@ Send send_consumer(uint16_t usage, const std::atomic<uint32_t>* gen, uint32_t ex
 }
 
 }  // namespace usb
-}  // namespace espmouse
+}  // namespace open_hands

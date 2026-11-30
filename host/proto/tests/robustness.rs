@@ -1,11 +1,11 @@
 //! Robustness of the decoder, command parser and device simulator against arbitrary
 //! input (stand-in for cargo-fuzz, which needs nightly; SPEC 11.1). A short run is part
 //! of `cargo test`; a long one:
-//!     ESPMOUSE_FUZZ_SECS=600 cargo test -p espmouse-proto --release --test robustness -- --ignored
+//!     OPEN_HANDS_FUZZ_SECS=600 cargo test -p open-hands-proto --release --test robustness -- --ignored
 
-use espmouse_proto::cmd::{Command, Reply};
-use espmouse_proto::device::Device;
-use espmouse_proto::frame::{Decoder, Frame};
+use open_hands_proto::cmd::{Command, Reply};
+use open_hands_proto::device::Device;
+use open_hands_proto::frame::{Decoder, Frame};
 use std::time::{Duration, Instant};
 
 struct Rng(u64);
@@ -109,8 +109,8 @@ fn short_random_run() {
 #[test]
 #[ignore]
 fn long_random_run() {
-    let secs: u64 = std::env::var("ESPMOUSE_FUZZ_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
-    let seed = std::env::var("ESPMOUSE_FUZZ_SEED").ok().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+    let secs: u64 = std::env::var("OPEN_HANDS_FUZZ_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
+    let seed = std::env::var("OPEN_HANDS_FUZZ_SEED").ok().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
         .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64)
         | 1;
     let (mut rng, mut dev, mut now) = (Rng(seed ^ 0xD1B5_4A32_D192_ED03), Device::new(1, 100), 0u32);

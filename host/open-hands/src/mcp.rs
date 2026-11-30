@@ -1,4 +1,4 @@
-//! `espmouse mcp`: MCP server over stdio (SPEC 8). Tool schemas come from the argument types
+//! `oh mcp`: MCP server over stdio (SPEC 8). Tool schemas come from the argument types
 //! in dispatch.rs. Calls run in the dispatcher of this process when it is the leader, else
 //! in the leader's over its pipe (leader.rs); MCP cancellation (`notifications/cancelled`)
 //! aborts the running call either way.
@@ -34,7 +34,7 @@ fn tools() -> Vec<Tool> {
     vec![
         Tool::new(
             "esp_status",
-            "State of the espmouse hardware mouse/keyboard: device (firmware, armed = stop button not pressed, USB), \
+            "State of the open_hands hardware mouse/keyboard: device (firmware, armed = stop button not pressed, USB), \
              calibration, control lease, monitors and cursor position (physical screen pixels), input desktop, recent \
              safety events. No lease needed.",
             schema_for_empty_input(),
@@ -162,7 +162,7 @@ async fn elect(port: Option<String>) -> Result<Backend, Value> {
             Err(ConnectError::Untrusted(m)) => return Err(fail("ipc_untrusted_server", m, false).0),
             Err(ConnectError::NoLeader) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(100)).await,
             Err(ConnectError::NoLeader) => {
-                return Err(fail("device_not_found", "another espmouse holds the leader lock but serves no pipe", true).0)
+                return Err(fail("device_not_found", "another open_hands holds the leader lock but serves no pipe", true).0)
             }
         }
     }
@@ -192,15 +192,15 @@ pub fn cli(port: Option<String>, cmd: &str, force: bool) -> Result<bool, DevErro
     rt.block_on(async {
         let b = elect(port).await.map_err(|v| DevError::Io(v.to_string()))?;
         match &b {
-            Backend::Local(_) => eprintln!("espmouse: no leader running, acting as a temporary leader"),
-            Backend::Remote(r) => eprintln!("espmouse: through the leader, PID {}", r.leader_pid),
+            Backend::Local(_) => eprintln!("oh: no leader running, acting as a temporary leader"),
+            Backend::Remote(r) => eprintln!("oh: through the leader, PID {}", r.leader_pid),
         }
         let r = match (cmd, force) {
             ("status", _) => call(&b, "esp_status", json!({}), None).await,
             ("release", true) => call(&b, "cli_release_force", json!({}), None).await,
             ("release", false) => call(&b, "esp_release_all", json!({}), None).await,
             _ => {
-                let begin = json!({"operation": "begin", "task_id": "espmouse calibrate (CLI)"});
+                let begin = json!({"operation": "begin", "task_id": "oh calibrate (CLI)"});
                 match call(&b, "esp_control", begin, None).await {
                     Ok(v) => {
                         let id = v["control_id"].clone();
@@ -221,7 +221,7 @@ pub fn cli(port: Option<String>, cmd: &str, force: bool) -> Result<bool, DevErro
 impl ServerHandler for Front {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("espmouse", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("open_hands", env!("CARGO_PKG_VERSION")))
     }
 
     async fn list_tools(

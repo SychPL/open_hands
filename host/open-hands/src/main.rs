@@ -1,4 +1,4 @@
-//! espmouse host CLI: `mcp`, `ports`, `status`, `release`, `calibrate`, `selftest`, `install`, `uninstall`.
+//! open_hands host CLI: `mcp`, `ports`, `status`, `release`, `calibrate`, `selftest`, `install`, `uninstall`.
 //! status/release/calibrate go through the running leader, or make this process a
 //! temporary leader (SPEC 7.3); selftest needs the device to itself.
 
@@ -18,7 +18,7 @@ mod sim;
 mod win;
 
 use device::{find_port, Device, Error};
-use espmouse_proto::cmd::{AbortReason, Command, Event, Reply, Status, StatusInfo};
+use open_hands_proto::cmd::{AbortReason, Command, Event, Reply, Status, StatusInfo};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ fn main() -> ExitCode {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let cfg = config::get();
     if let Some(e) = config::error() {
-        eprintln!("espmouse: {} ignored, using the defaults: {e}", config::path().display());
+        eprintln!("oh: {} ignored, using the defaults: {e}", config::path().display());
     }
     let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone()).or_else(|| (cfg.port != "auto").then(|| cfg.port.clone()));
     let result = match args.first().map(String::as_str) {
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         Some("selftest") => exclusive(port).and_then(|mut d| selftest(&mut d, flag("--long"))),
         _ => {
             eprintln!(
-                "usage: espmouse <mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
+                "usage: oh <mcp | ports | status | release [--force] | calibrate | selftest [--long | --boot]                  | install [--dry-run] | uninstall [--dry-run]> [--port COMx]"
             );
             return ExitCode::from(2);
         }
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
 /// The device for the self-tests, which send raw frames: only while no leader owns it.
 fn exclusive(port: Option<String>) -> Result<Device, Error> {
     let lock = leader::try_lock()
-        .ok_or_else(|| Error::Io("an espmouse MCP server is the leader and owns the device; close its host first".into()))?;
+        .ok_or_else(|| Error::Io("an open_hands MCP server is the leader and owns the device; close its host first".into()))?;
     std::mem::forget(lock); // no leader may start while the self-test runs
     open(port)
 }
@@ -76,7 +76,7 @@ fn ports() -> Result<bool, Error> {
     for p in serialport::available_ports().map_err(|e| Error::Io(e.to_string()))? {
         match p.port_type {
             serialport::SerialPortType::UsbPort(u) => {
-                let mark = if (u.vid, u.pid) == (device::VID, device::PID) { "  <- espmouse" } else { "" };
+                let mark = if (u.vid, u.pid) == (device::VID, device::PID) { "  <- open_hands" } else { "" };
                 println!("{:8} {:04X}:{:04X} {}{}", p.port_name, u.vid, u.pid, u.product.unwrap_or_default(), mark);
             }
             _ => println!("{:8} (not USB)", p.port_name),
@@ -119,7 +119,7 @@ fn selftest(d: &mut Device, long: bool) -> Result<bool, Error> {
 
     println!("session");
     let h = d.hello(1500)?;
-    t.check("HELLO armed, caps", h.armed && h.caps & espmouse_proto::cmd::CAPS_V1 == espmouse_proto::cmd::CAPS_V1, &h);
+    t.check("HELLO armed, caps", h.armed && h.caps & open_hands_proto::cmd::CAPS_V1 == open_hands_proto::cmd::CAPS_V1, &h);
     let s = get_status(d)?;
     t.check("STATUS: nothing held, slot empty", s.buttons == 0 && s.mods == 0 && s.slot_state == 0, &s);
     let r = d.call(&Command::Ping);
@@ -136,7 +136,7 @@ fn selftest(d: &mut Device, long: bool) -> Result<bool, Error> {
     other.payload = Command::MoveRel { dx: 1, dy: 0 }.payload();
     let r3 = d.call_raw(&other);
     t.check("same seq, other payload -> SEQ_REUSE", matches!(status_of(&r3), Some((Status::SeqReuse, _, _))), &r3);
-    let bad = d.call_raw(&espmouse_proto::frame::Frame::new(0x13, d.session, 101, vec![1, 4, 40, 0, 80, 0]));
+    let bad = d.call_raw(&open_hands_proto::frame::Frame::new(0x13, d.session, 101, vec![1, 4, 40, 0, 80, 0]));
     t.check("CLICK count 4 -> BAD_ARGS", matches!(status_of(&bad), Some((Status::BadArgs, _, _))), &bad);
     let stale = d.call_raw(&Command::Ping.to_frame(d.session.wrapping_add(7), 102));
     t.check("other session -> STALE_SESSION", matches!(status_of(&stale), Some((Status::StaleSession, _, _))), &stale);
@@ -189,7 +189,7 @@ fn selftest(d: &mut Device, long: bool) -> Result<bool, Error> {
         let hr = d.call_raw(&hello);
         (h.join().unwrap(), hr)
     });
-    let new_session = hello_r.as_ref().ok().and_then(|r| espmouse_proto::cmd::HelloInfo::decode(&r.data)).map(|h| h.session);
+    let new_session = hello_r.as_ref().ok().and_then(|r| open_hands_proto::cmd::HelloInfo::decode(&r.data)).map(|h| h.session);
     t.check("HELLO during TYPE -> new session", new_session.is_some_and(|s| s != old_session), &hello_r);
     // the old TYPE ends with ABORTED reason 6 (new session) before the HELLO reply
     let ok = matches!(status_of(&typ_r), Some((Status::Aborted, false, ref data)) if data.first() == Some(&(AbortReason::NewSession as u8)));

@@ -1,6 +1,6 @@
 #Requires -Version 7
-# Release bundle (SPEC 13 M4): dist\espmouse-<version>\ with
-#   espmouse.exe, README.md         host (cargo build --release) and its manual
+# Release bundle (SPEC 13 M4): dist\open_hands-<version>\ with
+#   oh.exe, README.md         host (cargo build --release) and its manual
 #   firmware\*.bin + manifest.json  firmware parts at their offsets, for ESP Web Tools
 #   firmware\flash.txt              the same as an esptool command line
 # and a zip next to it. The firmware is taken from firmware\build (run firmware\build.ps1 first).
@@ -11,15 +11,15 @@ $fwBuild = Join-Path $root 'firmware\build'
 $args_ = Get-Content (Join-Path $fwBuild 'flasher_args.json') -Raw | ConvertFrom-Json
 
 Push-Location (Join-Path $root 'host')
-try { cargo build --release -p espmouse; if ($LASTEXITCODE) { throw 'cargo build failed' } }
+try { cargo build --release -p open-hands; if ($LASTEXITCODE) { throw 'cargo build failed' } }
 finally { Pop-Location }
 
-$version = (Select-String -Path (Join-Path $root 'host\espmouse\Cargo.toml') -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$version = (Select-String -Path (Join-Path $root 'host\open-hands\Cargo.toml') -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $fwVersion = (Select-String -Path (Join-Path $root 'firmware\main\engine.cpp') -Pattern 'kFwVersion\[3\] = \{(\d+), (\d+), (\d+)\}').Matches[0].Groups[1..3].Value -join '.'
-$out = Join-Path $root "dist\espmouse-$version"
+$out = Join-Path $root "dist\open_hands-$version"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force (Join-Path $out 'firmware') | Out-Null
-Copy-Item (Join-Path $root 'host\target\release\espmouse.exe') $out
+Copy-Item (Join-Path $root 'host\target\release\oh.exe') $out
 Copy-Item (Join-Path $root 'README.md') $out
 
 $parts = @()
@@ -31,7 +31,7 @@ foreach ($p in $args_.flash_files.PSObject.Properties | Sort-Object { [Convert]:
   $flash += "$($p.Name) $name"
 }
 $manifest = [ordered]@{
-  name = 'espmouse'
+  name = 'open_hands'
   version = $fwVersion
   new_install_prompt_erase = $true
   builds = @([ordered]@{ chipFamily = 'ESP32-S3'; parts = $parts })

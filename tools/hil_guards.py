@@ -2,7 +2,7 @@
 UAC prompt (secure desktop) and an administrator window (elevated_foreground).
 Prompts are in Polish; buttons are pressed only over tools/hil_target.py.
 
-    python tools/hil_guards.py [--steps=1,2,3,4,5] [path/to/espmouse.exe]   (default: the debug build)
+    python tools/hil_guards.py [--steps=1,2,3,4,5] [path/to/oh.exe]   (default: the debug build)
 """
 import ctypes, sys, threading, time
 from hil_m3 import Mcp, Target, check, ev
@@ -73,7 +73,7 @@ def run(m, t):
     m.tool("esp_click", x=cx, y=cy, control_id=cid)  # focus the target
     t.events()
 
-    say("Test strażników espmouse. Polecenia pojawią się tutaj. Start za 5 s.")
+    say("Test strażników open_hands. Polecenia pojawią się tutaj. Start za 5 s.")
     time.sleep(5)
     if 1 in STEPS:
         step1(m, t, cid)
@@ -115,7 +115,7 @@ def step2(m, t, cid):
 def step3(m, t, cid):
     cx, cy = t.cx, t.cy
     say("3/5 Fizyczna mysz MIĘDZY wywołaniami, gdy agent trzyma przycisk. NIE RUSZAJ teraz myszą: "
-        "espmouse wciśnie lewy przycisk w oknie testowym. Gdy zobaczysz 'TERAZ', porusz lekko myszą.")
+        "open_hands wciśnie lewy przycisk w oknie testowym. Gdy zobaczysz 'TERAZ', porusz lekko myszą.")
     for _ in range(15):  # wait until the mouse rests (any movement aborts these two calls)
         time.sleep(1)
         if not m.tool("esp_move", x=cx, y=cy, control_id=cid)[1] and not m.tool("esp_button", button="left", state="down", control_id=cid)[1]:
@@ -154,7 +154,7 @@ def step5(m, t, cid):
     say("5/5 Okno administratora: otworzy się monit UAC dla okna 'cmd' - tym razem kliknij TAK (nie NIE). "
         "Okno cmd administratora stanie na wierzchu; nic w nim nie rób.")
     countdown(3, "monit")
-    uac('/k title espmouse elevated test & echo Test espmouse - zamknij to okno, gdy test o to poprosi')
+    uac('/k title open_hands elevated test & echo Test open_hands - zamknij to okno, gdy test o to poprosi')
     if wait_status(m, "foreground_elevated", True, 90):
         r, err, _ = m.tool("esp_move", x=cx, y=cy, control_id=cid)
         check("administrator window in the foreground -> elevated_foreground", err and r["error"] == "elevated_foreground", r)

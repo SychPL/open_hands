@@ -1,11 +1,11 @@
 //! Test-only serial port backed by the firmware simulator (SPEC 11.2): the host's `Device`
-//! and the dispatcher run against `espmouse_proto::device::Device` in real time, so lease,
+//! and the dispatcher run against `open_hands_proto::device::Device` in real time, so lease,
 //! request_id, aborts and esp_keys/esp_type framing are tested without the board.
 //! Positional tools are not: the simulator does not move the real cursor.
 
-use espmouse_proto::cmd::Command;
-use espmouse_proto::device::Device as Firmware;
-use espmouse_proto::frame::{Decoder, Frame};
+use open_hands_proto::cmd::Command;
+use open_hands_proto::device::Device as Firmware;
+use open_hands_proto::frame::{Decoder, Frame};
 use serialport::{ClearBuffer, DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::collections::VecDeque;
 use std::io;

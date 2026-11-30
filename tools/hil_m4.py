@@ -1,7 +1,7 @@
-"""M4 hardware test through `espmouse mcp`: screenshots and the screenshot coordinate space,
+"""M4 hardware test through `oh mcp`: screenshots and the screenshot coordinate space,
 esp_input_status and esp_type. Clicks and typing go only into tools/hil_target.py.
 
-    python tools/hil_m4.py [path/to/espmouse.exe]   (default: the debug build)
+    python tools/hil_m4.py [path/to/oh.exe]   (default: the debug build)
 
 Works as the leader or as a client of a running leader (the screenshot part lives in the MCP
 front process); the esp_type part is skipped when the leader does not have esp_type yet.
@@ -131,7 +131,7 @@ def run(t, m):
     print("esp_type")
     r, err, _ = m.tool("esp_type", text="x", per_key_ms=1, control_id=c)  # rejected before typing anything
     if "unknown tool" in r.get("message", ""):
-        print("  (skipped: the leader has no esp_type yet; close the MCP hosts holding an older espmouse)")
+        print("  (skipped: the leader has no esp_type yet; close the MCP hosts holding an older open_hands)")
         return
     check("per_key_ms 1 -> bad_args, nothing typed", err and r["error"] == "bad_args" and not ev(t.events(), "text"), r)
     text = "Zażółć gęślą jaźń ~/.claude [x]{y} @#$%^&*()_+ ŁÓDŹ 123"

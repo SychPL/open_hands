@@ -1,5 +1,5 @@
-//! `espmouse install` / `uninstall [--dry-run]` (SPEC 9.1): copy this binary to the user's
-//! bin folder and register it as the MCP server "espmouse" in the clients found (Claude Code
+//! `oh install` / `uninstall [--dry-run]` (SPEC 9.1): copy this binary to the user's
+//! bin folder and register it as the MCP server "open_hands" in the clients found (Claude Code
 //! through its CLI, Claude Desktop and Cursor in their JSON, Codex CLI by appending a table).
 //! The edits are pure functions over the file contents (tested); `write` adds the backup, the
 //! conflict check and the atomic replace.
@@ -25,7 +25,7 @@ fn env_path(var: &str) -> PathBuf {
 
 /// Where the installed binary lives (what the clients run).
 fn target() -> PathBuf {
-    env_path("LOCALAPPDATA").join("espmouse").join("bin").join("espmouse.exe")
+    env_path("LOCALAPPDATA").join("open_hands").join("bin").join("oh.exe")
 }
 
 fn same_path(a: &str, b: &Path) -> bool {
@@ -52,19 +52,19 @@ fn json_edit(before: Option<&[u8]>, install: bool, exe: &Path) -> Result<(Outcom
     let Some(obj) = root.as_object_mut() else { return Err("the top level is not a JSON object; left as it is".into()) };
     let servers = obj.entry("mcpServers").or_insert_with(|| json!({}));
     let Some(servers) = servers.as_object_mut() else { return Err("mcpServers is not an object; left as it is".into()) };
-    let outcome = match (install, servers.get("espmouse")) {
+    let outcome = match (install, servers.get("open_hands")) {
         (true, Some(v)) if ours_json(v, exe) => return Ok((Outcome::Unchanged, None)),
         (true, had) => {
             let o = if had.is_some() { Outcome::Updated } else { Outcome::Added };
-            servers.insert("espmouse".into(), json!({"command": exe.to_string_lossy(), "args": ["mcp"]}));
+            servers.insert("open_hands".into(), json!({"command": exe.to_string_lossy(), "args": ["mcp"]}));
             o
         }
         (false, None) => return Ok((Outcome::NotFound, None)),
         (false, Some(v)) if !ours_json(v, exe) => {
-            return Ok((Outcome::Manual("the espmouse entry runs another command; left as it is".into()), None))
+            return Ok((Outcome::Manual("the open_hands entry runs another command; left as it is".into()), None))
         }
         (false, Some(_)) => {
-            servers.remove("espmouse");
+            servers.remove("open_hands");
             Outcome::Removed
         }
     };
@@ -76,14 +76,14 @@ fn json_edit(before: Option<&[u8]>, install: bool, exe: &Path) -> Result<(Outcom
 
 // ---- Codex CLI (~/.codex/config.toml) ------------------------------------------------------
 
-const CODEX_HEADER: &str = "[mcp_servers.espmouse]";
+const CODEX_HEADER: &str = "[mcp_servers.open_hands]";
 
 fn codex_snippet(exe: &Path) -> String {
     format!("{CODEX_HEADER}\ncommand = {}\nargs = [\"mcp\"]\n", toml::Value::String(exe.to_string_lossy().into_owned()))
 }
 
 fn codex_entry(t: &toml::Table) -> Option<&toml::Value> {
-    t.get("mcp_servers")?.get("espmouse")
+    t.get("mcp_servers")?.get("open_hands")
 }
 
 fn ours_toml(v: &toml::Value, exe: &Path) -> bool {
@@ -91,14 +91,14 @@ fn ours_toml(v: &toml::Value, exe: &Path) -> bool {
         && v.get("args").and_then(|a| a.as_array()).is_some_and(|a| a.len() == 1 && a[0].as_str() == Some("mcp"))
 }
 
-/// Appends or removes the [mcp_servers.espmouse] table as text, so comments and formatting
+/// Appends or removes the [mcp_servers.open_hands] table as text, so comments and formatting
 /// elsewhere stay; anything it cannot do safely is `Manual` with the snippet.
 fn codex_edit(text: &str, install: bool, exe: &Path) -> Result<(Outcome, Option<String>), String> {
     let t: toml::Table = text.parse().map_err(|e| format!("not valid TOML ({e}); left as it is"))?;
     let manual = |why: &str| Outcome::Manual(format!("{why}; add by hand:\n{}", codex_snippet(exe)));
     match (install, codex_entry(&t)) {
         (true, Some(v)) if ours_toml(v, exe) => Ok((Outcome::Unchanged, None)),
-        (true, Some(_)) => Ok((manual("[mcp_servers.espmouse] runs another command"), None)),
+        (true, Some(_)) => Ok((manual("[mcp_servers.open_hands] runs another command"), None)),
         (true, None) => {
             let sep = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with('\n') { "\n" } else { "\n\n" };
             let new = format!("{text}{sep}{}", codex_snippet(exe));
@@ -108,12 +108,12 @@ fn codex_edit(text: &str, install: bool, exe: &Path) -> Result<(Outcome, Option<
             }
         }
         (false, None) => Ok((Outcome::NotFound, None)),
-        (false, Some(v)) if !ours_toml(v, exe) => Ok((Outcome::Manual("the espmouse entry runs another command; left as it is".into()), None)),
+        (false, Some(v)) if !ours_toml(v, exe) => Ok((Outcome::Manual("the open_hands entry runs another command; left as it is".into()), None)),
         (false, Some(_)) => {
             // from the header line to the next table header (or the end)
             let lines: Vec<&str> = text.split_inclusive('\n').collect();
             let Some(start) = lines.iter().position(|l| l.trim() == CODEX_HEADER) else {
-                return Ok((Outcome::Manual("the espmouse entry is not a [mcp_servers.espmouse] table; remove it by hand".into()), None));
+                return Ok((Outcome::Manual("the open_hands entry is not a [mcp_servers.open_hands] table; remove it by hand".into()), None));
             };
             let end = (start + 1..lines.len()).find(|&i| lines[i].trim_start().starts_with('[')).unwrap_or(lines.len());
             let start = if start > 0 && lines[start - 1].trim().is_empty() { start - 1 } else { start };
@@ -209,7 +209,7 @@ fn claude_cli() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// From `claude mcp get espmouse` output: (a user-scope entry, that entry runs `exe mcp`).
+/// From `claude mcp get open_hands` output: (a user-scope entry, that entry runs `exe mcp`).
 fn claude_get(stdout: &str, exe: &Path) -> (bool, bool) {
     let field = |name: &str| stdout.lines().find_map(|l| l.trim().strip_prefix(name)).map(str::trim);
     let user = field("Scope:").is_some_and(|s| s.starts_with("User"));
@@ -221,7 +221,7 @@ fn claude_code(install: bool, dry: bool, exe: &Path) -> Outcome {
     let Some(cli) = claude_cli() else { return Outcome::NotFound };
     let home = env_path("USERPROFILE");
     let run = |args: &[&str]| Command::new(&cli).args(args).current_dir(&home).output();
-    let get = match run(&["mcp", "get", "espmouse"]) {
+    let get = match run(&["mcp", "get", "open_hands"]) {
         Ok(o) => o,
         Err(e) => return Outcome::Failed(format!("claude mcp get: {e}")),
     };
@@ -230,11 +230,11 @@ fn claude_code(install: bool, dry: bool, exe: &Path) -> Outcome {
     match (install, user, ours) {
         (true, _, true) => Outcome::Unchanged,
         (false, false, _) => Outcome::NotFound,
-        (false, true, false) => Outcome::Manual("the espmouse entry runs another command; left as it is".into()),
+        (false, true, false) => Outcome::Manual("the open_hands entry runs another command; left as it is".into()),
         _ if dry => if install { if user { Outcome::Updated } else { Outcome::Added } } else { Outcome::Removed },
         _ => {
             if user {
-                match run(&["mcp", "remove", "espmouse", "-s", "user"]) {
+                match run(&["mcp", "remove", "open_hands", "-s", "user"]) {
                     Ok(o) if o.status.success() => {}
                     Ok(o) => return Outcome::Failed(format!("claude mcp remove: {}", String::from_utf8_lossy(&o.stderr).trim())),
                     Err(e) => return Outcome::Failed(format!("claude mcp remove: {e}")),
@@ -243,7 +243,7 @@ fn claude_code(install: bool, dry: bool, exe: &Path) -> Outcome {
             if !install {
                 return Outcome::Removed;
             }
-            match run(&["mcp", "add", "-s", "user", "espmouse", "--", &exe_s, "mcp"]) {
+            match run(&["mcp", "add", "-s", "user", "open_hands", "--", &exe_s, "mcp"]) {
                 Ok(o) if o.status.success() => if user { Outcome::Updated } else { Outcome::Added },
                 Ok(o) => Outcome::Failed(format!("claude mcp add: {}", String::from_utf8_lossy(&o.stderr).trim())),
                 Err(e) => Outcome::Failed(format!("claude mcp add: {e}")),
@@ -290,7 +290,7 @@ fn copy_binary(dry: bool) -> Outcome {
     };
     match run() {
         Ok(()) => if had { Outcome::Updated } else { Outcome::Added },
-        Err(e) => Outcome::Failed(format!("{e} (an espmouse process may still run {}: close its MCP host)", old.display())),
+        Err(e) => Outcome::Failed(format!("{e} (an open_hands process may still run {}: close its MCP host)", old.display())),
     }
 }
 
@@ -343,9 +343,9 @@ fn report(rows: &[(String, Outcome)], dry: bool, install: bool, exe: &Path) -> b
     if dry {
         println!("(dry run: nothing was written)");
     } else if install {
-        println!("Restart the MCP clients to load espmouse.");
+        println!("Restart the MCP clients to load open_hands.");
     } else {
-        println!("The binary stays in {} (a running espmouse may hold it); delete it by hand.", exe.parent().unwrap().display());
+        println!("The binary stays in {} (a running open_hands may hold it); delete it by hand.", exe.parent().unwrap().display());
     }
     ok
 }
@@ -355,7 +355,7 @@ mod tests {
     use super::*;
 
     fn exe() -> PathBuf {
-        PathBuf::from(r"C:\Users\u\AppData\Local\espmouse\bin\espmouse.exe")
+        PathBuf::from(r"C:\Users\u\AppData\Local\open_hands\bin\oh.exe")
     }
 
     fn edit(before: &str, install: bool) -> (Outcome, Option<String>) {
@@ -370,18 +370,18 @@ mod tests {
         assert_eq!(o, Outcome::Added);
         let new = new.unwrap();
         let v: Value = serde_json::from_str(&new).unwrap();
-        assert!(ours_json(&v["mcpServers"]["espmouse"], &exe()));
+        assert!(ours_json(&v["mcpServers"]["open_hands"], &exe()));
         // order of the keys as in the file, the new entry last
         let keys = |s: &str, ks: &[&str]| ks.iter().map(|k| s.find(&format!("\"{k}\"")).unwrap()).collect::<Vec<_>>();
-        let pos = keys(&new, &["zeta", "mcpServers", "b", "a", "espmouse", "alpha"]);
+        let pos = keys(&new, &["zeta", "mcpServers", "b", "a", "open_hands", "alpha"]);
         assert!(pos.windows(2).all(|w| w[0] < w[1]), "{new}");
         assert_eq!(edit(&new, true), (Outcome::Unchanged, None));
-        let other = r#"{"mcpServers": {"espmouse": {"command": "C:\\old\\espmouse.exe", "args": ["mcp"]}}}"#;
+        let other = r#"{"mcpServers": {"open_hands": {"command": "C:\\old\\oh.exe", "args": ["mcp"]}}}"#;
         assert_eq!(edit(other, true).0, Outcome::Updated);
         // a missing file becomes one with just the entry
         let (o, new) = json_edit(None, true, &exe()).unwrap();
         assert_eq!(o, Outcome::Added);
-        assert!(ours_json(&serde_json::from_slice::<Value>(&new.unwrap()).unwrap()["mcpServers"]["espmouse"], &exe()));
+        assert!(ours_json(&serde_json::from_slice::<Value>(&new.unwrap()).unwrap()["mcpServers"]["open_hands"], &exe()));
     }
 
     #[test]
@@ -395,11 +395,11 @@ mod tests {
 
     #[test]
     fn json_uninstall_removes_only_our_entry() {
-        let ours = format!(r#"{{"mcpServers": {{"x": {{}}, "espmouse": {{"command": {}, "args": ["mcp"]}}}}}}"#, json!(exe().to_string_lossy()));
+        let ours = format!(r#"{{"mcpServers": {{"x": {{}}, "open_hands": {{"command": {}, "args": ["mcp"]}}}}}}"#, json!(exe().to_string_lossy()));
         let (o, new) = edit(&ours, false);
         assert_eq!(o, Outcome::Removed);
         assert_eq!(serde_json::from_str::<Value>(&new.unwrap()).unwrap(), json!({"mcpServers": {"x": {}}}));
-        let manual = r#"{"mcpServers": {"espmouse": {"command": "D:\\dev\\espmouse.exe", "args": ["mcp"]}}}"#;
+        let manual = r#"{"mcpServers": {"open_hands": {"command": "D:\\dev\\oh.exe", "args": ["mcp"]}}}"#;
         assert!(matches!(edit(manual, false), (Outcome::Manual(_), None)));
         assert_eq!(edit("{}", false), (Outcome::NotFound, None));
         assert_eq!(json_edit(None, false, &exe()).unwrap(), (Outcome::NotFound, None));
@@ -425,7 +425,7 @@ mod tests {
     fn codex_cases_it_does_not_rewrite() {
         let inline = "mcp_servers = { other = { command = \"o\" } }\n";
         assert!(matches!(codex_edit(inline, true, &exe()).unwrap(), (Outcome::Manual(_), None)));
-        let foreign = "[mcp_servers.espmouse]\ncommand = \"D:/x.exe\"\nargs = [\"mcp\"]\n";
+        let foreign = "[mcp_servers.open_hands]\ncommand = \"D:/x.exe\"\nargs = [\"mcp\"]\n";
         assert!(matches!(codex_edit(foreign, true, &exe()).unwrap(), (Outcome::Manual(_), None)));
         assert!(matches!(codex_edit(foreign, false, &exe()).unwrap(), (Outcome::Manual(_), None)));
         assert!(codex_edit("not = = toml", true, &exe()).is_err());
@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn claude_get_needs_user_scope_and_our_command() {
         let out = |scope: &str, cmd: &str| {
-            format!("espmouse:\n  Scope: {scope}\n  Status: ok\n  Type: stdio\n  Command: {cmd}\n  Args: mcp\n  Environment:\n")
+            format!("open_hands:\n  Scope: {scope}\n  Status: ok\n  Type: stdio\n  Command: {cmd}\n  Args: mcp\n  Environment:\n")
         };
         let e = exe();
         let me = e.to_string_lossy();

@@ -5,6 +5,6 @@ import os
 import subprocess
 import sys
 
-tool_dir = os.environ["ESPMOUSE_ESPTOOL_DIR"]
+tool_dir = os.environ["OPEN_HANDS_ESPTOOL_DIR"]
 exe = os.path.join(tool_dir, sys.argv[1] + ".exe")
 sys.exit(subprocess.call([exe] + sys.argv[2:]))
