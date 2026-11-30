@@ -605,6 +605,8 @@ Ręczna instalacja w kliencie MCP (README):
 
 ## 13. Roadmapa
 
+Plan od 2026-11-30 (M6 i dalej, linia produktów z open_mess) jest w `ROADMAP.md`. Poniżej roadmapa v1 w brzmieniu, w jakim była realizowana.
+
 - **S0 - spike sprzętowy (bramka przed resztą).** Minimalny firmware IDF + esp_tinyusb z docelowym deskryptorem (wariant A i B raportu ID 1), prosty tekstowy protokół testowy po CDC, skrypt pomiarowy na Windows. Wyjście: przypięte wersje, `hid_descriptor.hex`, raport pomiarów (§16).
 - **M1 - protokół:** `proto` crate + `components/protocol` + wektory + fuzz + symulator.
 - **M2 - firmware:** taski, slot, sesje, safety, LED, TWDT, reset reason; testy HIL bezpieczeństwa.
