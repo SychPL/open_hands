@@ -81,15 +81,20 @@ fn hashed(v: &Value) -> Value {
 /// Arguments of `tool`: those of its schema, plus display_check, which the MCP front adds to
 /// screenshot coordinates.
 fn declared(tool: &str, field: &str) -> bool {
-    crate::mcp::fields(tool).iter().any(|f| f == field)
+    crate::mcp::field_types(tool, field).is_some()
         || (field == "display_check" && matches!(tool, "esp_move" | "esp_click" | "esp_drag" | "esp_scroll"))
+}
+
+/// The schema of `tool` allows `ty` for `field`.
+fn allows(tool: &str, field: &str, ty: &str) -> bool {
+    crate::mcp::field_types(tool, field).is_some_and(|t| t.iter().any(|x| x == ty || (ty == "number" && x == "integer")))
 }
 
 fn redact(tool: &str, args: &Value, on: bool) -> Value {
     if !on {
         return args.clone();
     }
-    let Some(m) = args.as_object() else { return if scalar(args) { args.clone() } else { hashed(args) } };
+    let Some(m) = args.as_object() else { return if args.is_null() { args.clone() } else { hashed(args) } };
     let (known, other): (serde_json::Map<String, Value>, serde_json::Map<String, Value>) =
         m.iter().map(|(k, v)| (k.clone(), v.clone())).partition(|(k, _)| declared(tool, k));
     let mut out = redact_known(tool, &known);
@@ -100,20 +105,18 @@ fn redact(tool: &str, args: &Value, on: bool) -> Value {
     Value::Object(out)
 }
 
-fn scalar(v: &Value) -> bool {
-    v.is_number() || v.is_boolean() || v.is_null()
-}
-
-/// A declared argument stays in clear only in the shape its type allows: a number, a boolean, a
-/// token (id or enum) or a list of tokens for the fields of `plain`, or the numeric screenshot
-/// region. Anything else (text, or an object whose keys could carry text) is hashed whole.
+/// A declared argument stays in clear only in the shape its type allows: a number or a boolean
+/// where the schema allows one, a token (id or enum) or a list of tokens for the fields of
+/// `plain`, or the numeric screenshot region. Anything else (text, a number in a text field, an
+/// object whose keys could carry text) is hashed whole.
 fn redact_known(tool: &str, m: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
     let keep = |k: &str, v: &Value| match v {
-        _ if scalar(v) => true,
+        Value::Null => true,
+        Value::Number(_) => allows(tool, k, "number"),
+        Value::Bool(_) => allows(tool, k, "boolean"),
         Value::String(s) => plain(tool, k) && token(s),
         Value::Array(a) => plain(tool, k) && a.iter().all(|x| x.as_str().is_some_and(token)),
         Value::Object(o) => k == "region" && o.iter().all(|(n, x)| ["x", "y", "w", "h"].contains(&n.as_str()) && x.is_number()),
-        _ => false,
     };
     m.iter().map(|(k, v)| (k.clone(), if keep(k, v) { v.clone() } else { hashed(v) })).collect()
 }
@@ -182,6 +185,13 @@ mod tests {
         assert!(a["x"]["sha256"].is_string() && a["y"]["sha256"].is_string(), "{a}");
         let a = redact("esp_screenshot", &json!({"region": {"x": 1, "secret": 2}}), true);
         assert!(a["region"]["sha256"].is_string(), "{a}");
+        // a number or boolean only where the schema allows one
+        let a = redact("esp_type", &json!({"text": 123456789, "per_key_ms": 30}), true);
+        assert!(a["text"]["sha256"].is_string(), "{a}");
+        assert_eq!(a["per_key_ms"], 30);
+        let a = redact("esp_control", &json!({"task_id": 42, "operation": true}), true);
+        assert!(a["task_id"]["sha256"].is_string() && a["operation"]["sha256"].is_string(), "{a}");
+        assert_eq!(redact("esp_keys", &json!({"allow_focus_change": true}), true)["allow_focus_change"], true);
     }
 
     #[test]

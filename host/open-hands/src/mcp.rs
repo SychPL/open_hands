@@ -30,19 +30,31 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, description: &'static str) 
     Tool::new(name, description, schema_for_type::<T>())
 }
 
-/// The argument names a tool declares in its input schema (the audit keeps only these in clear).
-pub fn fields(tool: &str) -> &'static [String] {
-    static ALL: std::sync::OnceLock<std::collections::HashMap<String, Vec<String>>> = std::sync::OnceLock::new();
+/// The JSON types a tool's input schema allows for `field` ("integer", "string", ...; an enum
+/// given by reference has none), or None when the tool does not declare the field. The audit
+/// keeps only declared fields, and a number or boolean only where the schema allows one.
+pub fn field_types(tool: &str, field: &str) -> Option<&'static [String]> {
+    type Fields = std::collections::HashMap<String, Vec<String>>;
+    static ALL: std::sync::OnceLock<std::collections::HashMap<String, Fields>> = std::sync::OnceLock::new();
+    fn types(v: &Value) -> Vec<String> {
+        let own = match &v["type"] {
+            Value::String(t) => vec![t.clone()],
+            Value::Array(a) => a.iter().filter_map(|t| t.as_str().map(String::from)).collect(),
+            _ => vec![],
+        };
+        let alt = ["anyOf", "oneOf"].iter().filter_map(|k| v[*k].as_array()).flatten().flat_map(types);
+        own.into_iter().chain(alt).collect()
+    }
     let all = ALL.get_or_init(|| {
         tools()
             .into_iter()
             .map(|t| {
-                let names = t.input_schema.get("properties").and_then(|p| p.as_object()).map(|o| o.keys().cloned().collect());
-                (t.name.to_string(), names.unwrap_or_default())
+                let props = t.input_schema.get("properties").and_then(|p| p.as_object());
+                (t.name.to_string(), props.map(|o| o.iter().map(|(k, v)| (k.clone(), types(v))).collect()).unwrap_or_default())
             })
             .collect()
     });
-    all.get(tool).map(Vec::as_slice).unwrap_or_default()
+    all.get(tool)?.get(field).map(Vec::as_slice)
 }
 
 fn tools() -> Vec<Tool> {
