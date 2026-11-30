@@ -816,7 +816,7 @@ impl Esp {
             "input_desktop": win::input_desktop(),
             "foreground_elevated": win::foreground_elevated(),
             "recent_events": st.events,
-            "config": {"path": crate::config::path(), "error": crate::config::error(), "values": format!("{:?}", crate::config::get())},
+            "config": {"path": crate::config::path(), "error": crate::config::error(), "values": crate::config::get()},
         })
     }
 

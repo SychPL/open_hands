@@ -3,10 +3,10 @@
 //! unknown key or a value out of range is reported (esp_status `config_error`) and the
 //! defaults are used, so a typo can never switch a guard off.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// "auto" (by USB VID/PID) or a port name such as "COM7"; `--port` wins.
