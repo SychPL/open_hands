@@ -91,6 +91,8 @@ def agent():
     finally:
         m.close()
         time.sleep(3.5)
+        if rec:
+            rec[0][0].communicate(b"q")  # stop recording while the window still covers the area
         root.after(0, root.destroy)
 
 
@@ -117,7 +119,17 @@ root.after(600, start)  # once the window is on screen and its position is known
 root.mainloop()
 if rec:
     p, mp4 = rec[0]
-    p.communicate(b"q")
+    p.wait()
     pal = "fps=12,scale=760:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", mp4, "-vf", pal, OUT], check=True)
-    print(f"{OUT}: {os.path.getsize(OUT) // 1024} KB")
+    os.remove(mp4)
+    # the recording is public: every frame must be our window (light form left, dark log right),
+    # never what was behind it
+    from PIL import Image, ImageSequence
+    with Image.open(OUT) as gif:
+        bad = [i for i, f in enumerate(ImageSequence.Iterator(gif))
+               if not (sum(f.convert("RGB").getpixel((10, 10))) > 650 and sum(f.convert("RGB").getpixel((f.width - 10, f.height - 10))) < 120)]
+    if bad:
+        os.remove(OUT)
+        raise SystemExit(f"frames {bad} do not show the demo window; {OUT} deleted")
+    print(f"{OUT}: {os.path.getsize(OUT) // 1024} KB, every frame is the demo window")
