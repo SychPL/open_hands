@@ -1292,7 +1292,13 @@ impl Esp {
                 if let Some(why) = ctl.get() {
                     return Err(aborted(why)); // the CLI went away or was cancelled
                 }
-                self.call(&d, &Command::OtaData { offset: (i * OTA_CHUNK_MAX) as u32, data: chunk.to_vec() })?;
+                let r = d.call(&Command::OtaData { offset: (i * OTA_CHUNK_MAX) as u32, data: chunk.to_vec() }).map_err(dev_fail)?;
+                if r.status == Status::BadArgs {
+                    // OTA_DATA outside a transfer: the board dropped it (SPEC 16 M12)
+                    return Err(fail("transfer_dropped", "the board dropped the transfer: BOOT was pressed while the image was sent, or no data came for 5 s", true)
+                        .hint("Leave BOOT alone until the LED blinks white, then run `oh update-firmware` again."));
+                }
+                fw(r)?;
                 if local && i % 128 == 0 {
                     eprint!("\r  sent {} of {} KB", i * OTA_CHUNK_MAX / 1024, img.len() / 1024);
                 }
@@ -1342,22 +1348,36 @@ impl Esp {
         let d = self.device()?;
         // in short slices: a CLI that goes away (EOF cancels its call) must not leave the board
         // waiting for a gesture someone else could make
-        let end = Instant::now() + Duration::from_secs(65);
+        let t0 = Instant::now();
+        let end = t0 + Duration::from_secs(65);
         let mut ev = None;
+        let mut presses = Vec::new(); // EVT_KILL 0 comes with every press of BOOT: why it was cancelled
         // the port goes away in the restart, sometimes before EVT_OTA 1 arrives: reconnect at once
         while ev.is_none() && Instant::now() < end && d.is_alive() {
             if let Some(why) = ctl.get() {
                 self.ota_abort(&d);
                 return Err(aborted(why));
             }
-            ev = d.wait_event(Duration::from_millis(200), |e| matches!(e, Event::Ota { .. }));
+            match d.wait_event(Duration::from_millis(200), |e| matches!(e, Event::Ota { .. } | Event::Kill { armed: false })) {
+                Some(Event::Kill { .. }) => presses.push(t0.elapsed().as_millis() as u64),
+                e => ev = e,
+            }
         }
         match ev {
             Some(Event::Ota { result: 0 }) => {
                 // the event carries no transfer id: should it be a late one from an earlier
                 // update, this one must not keep waiting for a gesture once the host says no
                 self.ota_abort(&d);
-                return Ok(json!({"updated": false, "reason": "cancelled on the board, or no gesture within 60 s"}));
+                let reason = match presses.as_slice() {
+                    [] => "no gesture within 60 s".to_string(),
+                    [_] => "a single press of BOOT (cancel), or one held longer than 0.5 s".to_string(),
+                    [a, b, ..] => format!(
+                        "BOOT pressed {} times, the second {} ms after the first: install needs two short presses (each under 0.5 s, the second within 1 s of the first release)",
+                        presses.len(),
+                        b - a
+                    ),
+                };
+                return Ok(json!({"updated": false, "reason": reason, "boot_presses_ms": presses}));
             }
             Some(Event::Ota { result: 2 }) => {
                 return Err(fail("ota_failed", "the board could not switch to the new image; nothing changed", false));
