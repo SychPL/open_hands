@@ -3,6 +3,7 @@
 [![CI](https://github.com/SychPL/open_hands/actions/workflows/ci.yml/badge.svg)](https://github.com/SychPL/open_hands/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SychPL/open_hands)](https://github.com/SychPL/open_hands/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#licence)
+[![open_hands MCP server - quality and maintenance score on Glama](https://glama.ai/mcp/servers/SychPL/open_hands/badges/score.svg)](https://glama.ai/mcp/servers/SychPL/open_hands)
 
 An MCP server that gives an AI agent a real USB HID mouse and keyboard, built from an ESP32-S3 board. Windows sees an ordinary input device, not injected input. The host (Rust) keeps tasks exclusive, checks where the cursor really landed, and stops an action when you take over.
 
