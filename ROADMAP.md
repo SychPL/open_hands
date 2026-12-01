@@ -91,18 +91,21 @@ lives in the open_tools repository (`SychPL/open_tools`, not started yet):
 
 Order: M13, M7, M10, open_tools installer, hub, M8, M9.
 
-### M13 - Linux host (X11)
+### M13 - Linux host (GNOME on Wayland)
 
-- **Goal:** the host runs on a Linux desktop with X11, with the same tools, receipts and guards as
-  on Windows (SPEC §16 M13 has the mapping of every Windows piece).
+- **Goal:** the host runs on a Linux desktop with the same tools, receipts and guards as on
+  Windows. Current Ubuntu and Fedora run GNOME on Wayland only, where a normal program cannot read
+  the pointer, other windows or the screen, so open_hands ships a GNOME Shell extension that gives
+  the host a narrow D-Bus interface (SPEC §16 M13); the input still goes through the board.
 - **Step 1 (done):** the host builds on Linux, lists its tools and refuses calls with
   `unsupported_platform`; CI builds it on Linux.
-- **Step 2:** its own spec section and review, then the X11 implementation: cursor readback,
-  XRandR geometry, screenshots, XInput2 user interrupt, xkbcommon typing, logind lock screen, a
-  Unix-socket leader with a uid check, the clipboard, XDG paths, the installer for Linux clients.
-  Wayland stays out (no global cursor readback); the host says so instead of guessing.
-- **Done when:** on a Linux PC with X11 and the board, `hil_m3.py --long`, `hil_m4.py`,
-  `hil_m5.py` and `oh selftest` pass.
+- **Step 2:** the extension and the Linux host pieces: pointer, monitors, focus and window under a
+  point, lock screen and system modal dialogs, screenshots, user-input interrupt, clipboard,
+  xkbcommon typing, a Unix-socket leader with a uid check, XDG paths, the installer for Linux
+  clients. KDE, wlroots compositors and X11 are later steps.
+- **Done when:** on a laptop with Ubuntu 26.10 (GNOME 51) and the board, `oh selftest`,
+  `hil_m3.py --long`, `hil_m4.py` and `hil_m5.py` pass, and the lock screen and a polkit dialog
+  refuse actions.
 
 ### M7 - input released after suspend and resume
 
@@ -176,7 +179,7 @@ Order: M13, M7, M10, open_tools installer, hub, M8, M9.
 ## Later
 
 - `cursor` option for `esp_screenshot` (SPEC §7.5): issue #3.
-- A macOS host (issue #5), a Wayland host, a port to RP2040 (#6).
+- A macOS host (issue #5), KDE and wlroots compositors and X11 on Linux, a port to RP2040 (#6).
 - NKRO and adaptive `per_key_ms`, only for a real key limit or measured lost characters.
 - Remote mode (a readback agent on the controlled PC and paired frames): a separate project, it
   changes the trust boundary.

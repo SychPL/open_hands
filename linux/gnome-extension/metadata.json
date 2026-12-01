@@ -1,0 +1,9 @@
+{
+  "uuid": "open_hands@sychpl.github.io",
+  "name": "open_hands",
+  "description": "Lets the open_hands host see the pointer, the focused window, the screen and the lock state, so an AI agent's USB mouse and keyboard stay under the same guards as on Windows. Answers only the installed oh binary.",
+  "url": "https://github.com/SychPL/open_hands",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "session-modes": ["user", "unlock-dialog"],
+  "version-name": "1"
+}
