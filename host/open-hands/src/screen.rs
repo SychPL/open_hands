@@ -1,7 +1,25 @@
 //! Calibration math (SPEC 7.4): per-axis linear fit px = a*hid + b from measured points,
 //! and its inverse for MOVE_ABS targets.
 
-use crate::win::Rect;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Monitor {
+    pub rect: Rect,
+    pub dpi: u32,
+}
 
 pub const HID_MAX: u16 = 32767;
 /// 10/50/90 % of the HID range: the 3x3 calibration grid.

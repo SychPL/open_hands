@@ -89,7 +89,20 @@ lives in the open_tools repository (`SychPL/open_tools`, not started yet):
 
 ## Next milestones
 
-Order: M7, M10, open_tools installer, hub, M8, M9.
+Order: M13, M7, M10, open_tools installer, hub, M8, M9.
+
+### M13 - Linux host (X11)
+
+- **Goal:** the host runs on a Linux desktop with X11, with the same tools, receipts and guards as
+  on Windows (SPEC §16 M13 has the mapping of every Windows piece).
+- **Step 1 (done):** the host builds on Linux, lists its tools and refuses calls with
+  `unsupported_platform`; CI builds it on Linux.
+- **Step 2:** its own spec section and review, then the X11 implementation: cursor readback,
+  XRandR geometry, screenshots, XInput2 user interrupt, xkbcommon typing, logind lock screen, a
+  Unix-socket leader with a uid check, the clipboard, XDG paths, the installer for Linux clients.
+  Wayland stays out (no global cursor readback); the host says so instead of guessing.
+- **Done when:** on a Linux PC with X11 and the board, `hil_m3.py --long`, `hil_m4.py`,
+  `hil_m5.py` and `oh selftest` pass.
 
 ### M7 - input released after suspend and resume
 
@@ -163,7 +176,7 @@ Order: M7, M10, open_tools installer, hub, M8, M9.
 ## Later
 
 - `cursor` option for `esp_screenshot` (SPEC §7.5): issue #3.
-- Linux X11 and macOS hosts (issues #4, #5), a port to RP2040 (#6).
+- A macOS host (issue #5), a Wayland host, a port to RP2040 (#6).
 - NKRO and adaptive `per_key_ms`, only for a real key limit or measured lost characters.
 - Remote mode (a readback agent on the controlled PC and paired frames): a separate project, it
   changes the trust boundary.

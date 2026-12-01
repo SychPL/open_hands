@@ -2,19 +2,28 @@
 //! status/release/calibrate go through the running leader, or make this process a
 //! temporary leader (SPEC 7.3); selftest needs the device to itself.
 
+// ponytail: on other systems the host only lists its tools (SPEC 16 M13, step 1), so most of it is
+// unused there; the Linux host (step 2) removes this
+#![cfg_attr(not(windows), allow(dead_code))]
+
 mod audit;
+// Windows today; on other systems stubs that refuse (src/stub/, ROADMAP: Linux host)
+#[cfg_attr(not(windows), path = "stub/clip.rs")]
 mod clip;
 mod config;
 mod device;
 mod dispatch;
 mod install;
+#[cfg_attr(not(windows), path = "stub/keymap.rs")]
 mod keymap;
+#[cfg_attr(not(windows), path = "stub/leader.rs")]
 mod leader;
 mod mcp;
 mod screen;
 mod shot;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod sim;
+#[cfg_attr(not(windows), path = "stub/win.rs")]
 mod win;
 
 use device::{find_port, Device, Error};
@@ -30,6 +39,10 @@ fn main() -> ExitCode {
     let cfg = config::get();
     if let Some(e) = config::error() {
         eprintln!("oh: {} ignored, using the defaults: {e}", config::path().display());
+    }
+    if cfg!(not(windows)) && !matches!(args.first().map(String::as_str), Some("mcp" | "--version" | "-V")) {
+        eprintln!("oh: open_hands drives the board from Windows only for now; on this system `oh mcp` only lists its tools");
+        return ExitCode::from(1);
     }
     let port = args.windows(2).find(|w| w[0] == "--port").map(|w| w[1].clone()).or_else(|| (cfg.port != "auto").then(|| cfg.port.clone()));
     let result = match args.first().map(String::as_str) {

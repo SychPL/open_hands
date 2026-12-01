@@ -13,7 +13,6 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 
 const MAX: u64 = 10 * 1024 * 1024;
 
@@ -132,11 +131,9 @@ fn redact_known(tool: &str, m: &serde_json::Map<String, Value>) -> serde_json::M
     m.iter().map(|(k, v)| (k.clone(), if keep(k, v) { v.clone() } else { hashed(v) })).collect()
 }
 
-/// SHA-256 through Windows CNG; None if the call fails.
 pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
-    let mut out = [0u8; 32];
-    let st = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), 32) };
-    (st == 0).then_some(out)
+    use sha2::Digest;
+    Some(sha2::Sha256::digest(data).into())
 }
 
 fn sha256_hex(data: &[u8]) -> String {

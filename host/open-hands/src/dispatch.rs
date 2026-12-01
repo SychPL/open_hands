@@ -1768,6 +1768,6 @@ impl Who {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[path = "dispatch_tests.rs"]
 mod tests;

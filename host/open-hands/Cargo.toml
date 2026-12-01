@@ -18,12 +18,18 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] } # installer keeps the key order of client configs
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "sync", "time"] }
 tokio-util = "0.7" # CancellationToken, the type rmcp hands to tool calls
+base64 = "0.23.1"
+png = "0.18.1"
+jpeg-encoder = "0.7.1"
+toml = "1.2.3"
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Security_Authorization",
-  "Win32_Security_Cryptography",
   "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
@@ -37,7 +43,3 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
-base64 = "0.23.1"
-png = "0.18.1"
-jpeg-encoder = "0.7.1"
-toml = "1.2.3"

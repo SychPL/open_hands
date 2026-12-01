@@ -41,25 +41,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WINEVENT_OUTOFCONTEXT, WM_INPUT, WNDCLASSW,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-}
-
-impl Rect {
-    pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct Monitor {
-    pub rect: Rect,
-    pub dpi: u32,
-}
+pub use crate::screen::{Monitor, Rect};
 
 pub fn set_dpi_aware() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -314,4 +296,43 @@ unsafe extern "system" fn guard_wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
         }
     }
     unsafe { DefWindowProcW(hwnd, msg, w, l) }
+}
+
+/// `area` of the screen as w x h BGRA, top-down.
+pub fn grab(area: Rect, w: i32, h: i32) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+        SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
+        DIB_RGB_COLORS, HALFTONE, SRCCOPY,
+    };
+    unsafe {
+        let src = GetDC(std::ptr::null_mut());
+        let mem = CreateCompatibleDC(src);
+        let bmp = CreateCompatibleBitmap(src, w, h);
+        let old = SelectObject(mem, bmp);
+        let ok = if (w, h) == (area.w, area.h) {
+            BitBlt(mem, 0, 0, w, h, src, area.x, area.y, SRCCOPY | CAPTUREBLT)
+        } else {
+            SetStretchBltMode(mem, HALFTONE);
+            SetBrushOrgEx(mem, 0, 0, std::ptr::null_mut());
+            StretchBlt(mem, 0, 0, w, h, src, area.x, area.y, area.w, area.h, SRCCOPY | CAPTUREBLT)
+        };
+        SelectObject(mem, old); // GetDIBits wants the bitmap out of the DC
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h, // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..std::mem::zeroed()
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let rows = GetDIBits(mem, bmp, 0, h as u32, buf.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(std::ptr::null_mut(), src);
+        (ok != 0 && rows == h).then_some(buf)
+    }
 }

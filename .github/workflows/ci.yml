@@ -30,16 +30,23 @@ jobs:
       - run: cargo test
 
   protocol:
-    name: protocol (Linux, Rust + C++ with sanitizers)
+    name: protocol and host build (Linux, Rust + C++ with sanitizers)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: host
       # vectors_up_to_date fails when testvectors/ no longer match the Rust side
       - run: cargo test -p open-hands-proto
+        working-directory: host
+      # the host builds on Linux too; there it lists its tools and refuses calls (SPEC 16 M13)
+      - run: cargo clippy -p open-hands --all-targets -- -D warnings
+        working-directory: host
+      - run: cargo test -p open-hands
         working-directory: host
       - run: sh firmware/components/protocol/test/run_tests.sh
 

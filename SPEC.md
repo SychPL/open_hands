@@ -615,6 +615,7 @@ Manual installation in an MCP client (README):
 | `transfer_dropped` | yes | `oh update-firmware`: the board dropped the transfer (`BOOT` pressed while sending, or 5 s without data) |
 | `update_check_failed` | no | the new firmware failed the host's check after the restart; press `RESET` to go back to the previous one |
 | `ota_failed` | no | the board refused or could not complete the update; `code` is the `OTA_FAILED` error (§16 M12) |
+| `unsupported_platform` | no | the host runs on Windows only for now; on other systems it only lists its tools (§16 M13) |
 
 ---
 
@@ -829,6 +830,38 @@ Measured on Windows 11 with one 5120x1440 monitor at 96 DPI and an ESP32-S3 with
 - Coverage gaps and their reasons: register R13-R16 (§15).
 
 **Status:** done, tested on Windows 11 with the board: `tools/ci.ps1` (host tests, proto, vectors, C++), `tools/hil_ota.py`, regression `tools/hil_m3.py`, `tools/hil_m4.py`, `tools/hil_m5.py`, `oh selftest`.
+
+### M13 - Linux host
+
+**Goal:** the host runs on a Linux desktop with X11, with the same tools, receipts and guards as on Windows. Two steps.
+
+**Step 1 - the host builds on Linux and lists its tools:**
+- `win`, `clip`, `keymap` and `leader` are the Windows implementations. On other systems `src/stub/` replaces them with the same API, and every value they return makes the guards refuse (no input desktop, an elevated foreground window, no layout, no IPC). `shot.rs` is shared: the capture itself is `win::grab`. SHA-256 for the audit and the firmware image comes from the `sha2` crate; `windows-sys` is a Windows-only dependency.
+- On other systems `oh mcp` answers `initialize` and `tools/list` exactly as on Windows, and every tool call returns `unsupported_platform` (not retryable, with a hint to run the host on the Windows PC with the board). The other CLI commands exit with the same message. MCP registries can start the server in a Linux container and read its tools.
+- The dispatcher tests and the screenshot tests read the Windows desktop, so they run on Windows only. CI builds the host on Linux with `clippy -D warnings` and runs the remaining tests there.
+- Tests: the stubs compile against the same callers (`cargo clippy --target x86_64-unknown-linux-gnu`); in a Linux container `oh mcp` answers `initialize`, lists every tool and refuses a call with `unsupported_platform`.
+
+**Step 2 - X11 (needs its own spec section and review before code):**
+
+| Need | Windows | Linux, X11 |
+|---|---|---|
+| cursor readback before a click | `GetCursorPos` | `XQueryPointer` |
+| monitor geometry | `EnumDisplayMonitors` | XRandR |
+| screenshots | GDI | `XGetImage` (or XShm) |
+| interrupt when the user moves the mouse or types | Raw Input | XInput2 raw events from devices other than the board |
+| typing in any layout | `VkKeyScanExW`, `ToUnicodeEx` | xkbcommon (reverse keysym lookup) |
+| lock screen | input desktop name | logind `LockedHint` (D-Bus) |
+| elevated or privileged prompts | integrity level, UAC | polkit agent windows, recognised by process (partial) |
+| leader IPC | named pipe with a SID check | Unix socket in `$XDG_RUNTIME_DIR` with an `SO_PEERCRED` uid check |
+| clipboard | Win32 clipboard | X11 `CLIPBOARD` selection (the owner must stay alive while the target pastes) |
+| paths | `%APPDATA%`, `%LOCALAPPDATA%` | `$XDG_CONFIG_HOME/open_hands`, `$XDG_STATE_HOME/open_hands` |
+| serial port | `COMn` | `/dev/ttyACMn` by VID/PID; access through the `dialout` group or a udev rule |
+| MCP clients | Claude Code, Claude Desktop, Cursor, Codex on Windows | the same clients' Linux config paths |
+
+- **Wayland is out of scope for this step:** a normal client cannot read the global cursor position, so "no click when the cursor missed" (§7.4) cannot hold, and screenshots need a portal with the user's consent each time. On a Wayland session the host refuses with `unsupported_platform` and says why.
+- **Test bench:** a Linux PC with X11 and the board plugged in; `tools/hil_*.py` run there against `tools/hil_target.py` (Tk works on X11), plus `oh selftest`.
+
+**Status:** step 1 done; step 2 planned (ROADMAP M13, issue #4).
 
 ### Risks
 

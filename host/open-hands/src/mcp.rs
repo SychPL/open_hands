@@ -294,6 +294,12 @@ impl ServerHandler for Front {
             // the leader also serves CLI-only calls (cli_release_force): not for agents
             return Ok(CallToolResult::structured_error(fail("bad_args", format!("unknown tool {name}"), false).0).into());
         }
+        if cfg!(not(windows)) {
+            // the tools are listed (MCP registries check that), but the host runs on Windows only
+            let e = fail("unsupported_platform", "open_hands drives the board from Windows only for now", false)
+                .hint("Run the open_hands host on the Windows PC the board is plugged into; a Linux host is planned (ROADMAP).");
+            return Ok(CallToolResult::structured_error(e.0).into());
+        }
         if name == "esp_screenshot" {
             // needs neither the device nor the leader
             let shots = self.shots.clone();

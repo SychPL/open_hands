@@ -11,11 +11,6 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
-use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
-    SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
-    DIB_RGB_COLORS, HALFTONE, SRCCOPY,
-};
 
 const KEEP: usize = 16;
 
@@ -101,7 +96,7 @@ impl Shots {
         let w = area.w.min(max_w as i32);
         let scale = w as f64 / area.w as f64;
         let h = ((area.h as f64 * scale).round() as i32).max(1);
-        let bgra = grab(area, w, h).ok_or_else(|| fail("device_error", "screen capture failed", true))?;
+        let bgra = win::grab(area, w, h).ok_or_else(|| fail("device_error", "screen capture failed", true))?;
         let format = a.format.unwrap_or(Format::Jpeg);
         let (bytes, mime) = encode(&bgra, w as u32, h as u32, format, quality)?;
         let id = format!("s{:016x}", rand());
@@ -168,40 +163,6 @@ fn rand() -> u64 {
     std::collections::hash_map::RandomState::new().hash_one(std::time::Instant::now())
 }
 
-/// `area` of the screen as w x h BGRA, top-down.
-fn grab(area: Rect, w: i32, h: i32) -> Option<Vec<u8>> {
-    unsafe {
-        let src = GetDC(std::ptr::null_mut());
-        let mem = CreateCompatibleDC(src);
-        let bmp = CreateCompatibleBitmap(src, w, h);
-        let old = SelectObject(mem, bmp);
-        let ok = if (w, h) == (area.w, area.h) {
-            BitBlt(mem, 0, 0, w, h, src, area.x, area.y, SRCCOPY | CAPTUREBLT)
-        } else {
-            SetStretchBltMode(mem, HALFTONE);
-            SetBrushOrgEx(mem, 0, 0, std::ptr::null_mut());
-            StretchBlt(mem, 0, 0, w, h, src, area.x, area.y, area.w, area.h, SRCCOPY | CAPTUREBLT)
-        };
-        SelectObject(mem, old); // GetDIBits wants the bitmap out of the DC
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h, // top-down
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..std::mem::zeroed()
-        };
-        let mut buf = vec![0u8; (w * h * 4) as usize];
-        let rows = GetDIBits(mem, bmp, 0, h as u32, buf.as_mut_ptr().cast(), &mut bi, DIB_RGB_COLORS);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        ReleaseDC(std::ptr::null_mut(), src);
-        (ok != 0 && rows == h).then_some(buf)
-    }
-}
-
 fn encode(bgra: &[u8], w: u32, h: u32, f: Format, quality: u8) -> Result<(Vec<u8>, &'static str), Fail> {
     let err = |e: String| fail("device_error", format!("image encoding failed: {e}"), false);
     let mut out = Vec::new();
@@ -224,7 +185,7 @@ fn encode(bgra: &[u8], w: u32, h: u32, f: Format, quality: u8) -> Result<(Vec<u8
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

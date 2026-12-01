@@ -13,7 +13,7 @@ An MCP server that gives an AI agent a real USB HID mouse and keyboard, built fr
 
 **Read more:** how it works in [ARCHITECTURE.md](ARCHITECTURE.md), the full specification in [SPEC.md](SPEC.md), the plans in [ROADMAP.md](ROADMAP.md). Want to help? Start with the [good first issues](https://github.com/SychPL/open_hands/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Windows 10/11 x64 (tested on Windows 11), with the board plugged into the same PC the agent runs on.
+Windows 10/11 x64 (tested on Windows 11), with the board plugged into the same PC the agent runs on. On Linux the host builds and lists its tools, but refuses every call for now; the X11 host is in progress ([ROADMAP](ROADMAP.md) M13).
 
 ## Hardware
 
