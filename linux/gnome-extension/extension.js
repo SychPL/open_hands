@@ -217,8 +217,13 @@ export default class OpenHandsExtension extends Extension {
         on(this._sources, 'changed::xkb-model', layoutChanged);
         on(this._sources, 'changed::xkb-options', layoutChanged);
         on(global.backend, 'keymap-changed', layoutChanged);
-        on(global.backend, 'keymap-layout-group-changed', layoutChanged);
-        const seat = Clutter.get_default_backend().get_default_seat();
+        // Mutter's active layout group: GNOME 51 has no getter, only this signal
+        this._mutterGroup = null;
+        on(global.backend, 'keymap-layout-group-changed', (_b, group) => {
+            this._mutterGroup = group;
+            layoutChanged();
+        });
+        const seat = global.stage.get_context().get_backend().get_default_seat();
         on(seat, 'device-added', () => this._boardDevices());
         on(seat, 'device-removed', () => this._boardDevices());
         this._boardDevices();
@@ -316,7 +321,7 @@ export default class OpenHandsExtension extends Extension {
     // --- input from other devices -------------------------------------------------------------
 
     _boardDevices() {
-        const seat = Clutter.get_default_backend().get_default_seat();
+        const seat = global.stage.get_context().get_backend().get_default_seat();
         this._board = new Set(seat.list_devices()
             .filter(d => this._boardSerial && usbSerial(d.get_device_node()) === this._boardSerial));
     }
@@ -449,7 +454,7 @@ export default class OpenHandsExtension extends Extension {
             const km = this._km;
             // isExternal: Mutter's keymap description is not the one the keyboard manager applied
             const applied = this._applying === 0 && !this._applyFailed && !km.isExternal() && km._current !== null && km._current?.id === src?.id &&
-                global.backend.get_keymap_layout_group() === km._current?.groupIndex &&
+                (this._mutterGroup === null || this._mutterGroup === km._current?.groupIndex) &&
                 km._currentKeymap?.model === km._xkbModel && km._currentKeymap?.options === km._xkbOptions.join(',');
             // the whole applied group (comma-separated layouts and variants) and the active group,
             // so the host builds exactly Mutter's keymap
