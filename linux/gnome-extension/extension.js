@@ -41,14 +41,14 @@ const IFACE = `<node>
     <method name="WindowAt"><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="a{sv}" direction="out"/></method>
     <method name="GetGuardState">
       <arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/>
-      <arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/>
+      <arg type="b" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/>
       <arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/>
     </method>
     <method name="Screenshot">
       <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/>
       <arg type="ay" direction="out"/>
     </method>
-    <method name="GetLayout"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="b" direction="out"/></method>
+    <method name="GetLayout"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="u" direction="out"/><arg type="b" direction="out"/></method>
     <method name="SetClipboard"><arg type="s" direction="in"/></method>
     <method name="ClipboardHolds"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
     <method name="TestStall"><arg type="u" direction="in"/></method>
@@ -134,8 +134,11 @@ export default class OpenHandsExtension extends Extension {
         this._callers = new Map(); // accepted sender -> name watch id
         this._signals = [];
         this._session = GLib.getenv('XDG_SESSION_ID') ?? '';
+        this._sessionProxy = null; // logind: input from the board follows the seat's active session
         getLoginManager().getCurrentSessionProxy?.().then(p => {
             this._session = p?.Id ?? this._session;
+            this._sessionProxy = p;
+            this._sessionSignal = p?.connect('g-properties-changed', () => this._guardState());
         }).catch(() => {});
 
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
@@ -226,6 +229,8 @@ export default class OpenHandsExtension extends Extension {
         for (const [obj, id] of this._signals)
             obj.disconnect(id);
         this._signals = [];
+        if (this._sessionSignal)
+            this._sessionProxy.disconnect(this._sessionSignal);
         Clutter.Event.remove_filter(this._filterId);
         this._km._doApply = this._doApply;
         for (const id of this._callers.values())
@@ -334,7 +339,9 @@ export default class OpenHandsExtension extends Extension {
         const shellGrab = Main.modalCount > 0 || Boolean(global.stage.get_grab_actor?.());
         const keyFocus = global.stage.get_key_focus();
         const shellKeyFocus = keyFocus !== null && keyFocus !== global.stage;
-        return [locked, systemModal, shellGrab, shellKeyFocus];
+        // inactive when the seat shows a text console or another session; unknown counts as inactive
+        const active = this._sessionProxy?.Active === true;
+        return [locked, systemModal, shellGrab, shellKeyFocus, active];
     }
 
     _guardState() {
@@ -412,17 +419,17 @@ export default class OpenHandsExtension extends Extension {
 
     GetGuardStateAsync(_params, invocation) {
         this._serve(invocation, () => {
-            const [locked, systemModal, shellGrab, shellKeyFocus] = this._guardState();
-            return new GLib.Variant('(bbbbuuuuuu)', [locked, systemModal, shellGrab, shellKeyFocus,
+            const [locked, systemModal, shellGrab, shellKeyFocus, active] = this._guardState();
+            return new GLib.Variant('(bbbbbuuuuuu)', [locked, systemModal, shellGrab, shellKeyFocus, active,
                 this._guardGen, this._inputCount, this._focusGen, this._elevatedFocus, this._x11Focus, this._layoutGen]);
         });
     }
 
     ScreenshotAsync([x, y, w, h], invocation) {
         this._serve(invocation, async () => {
-            const [locked, systemModal] = this._guardState();
+            const [locked, systemModal, , , active] = this._guardState();
             const gen = this._guardGen;
-            if (locked || systemModal)
+            if (locked || systemModal || !active)
                 throw new Error('the screen is locked or a system dialog is open');
             const stream = Gio.MemoryOutputStream.new_resizable();
             await new Shell.Screenshot().screenshot_area(x, y, w, h, stream);
@@ -444,8 +451,11 @@ export default class OpenHandsExtension extends Extension {
             const applied = this._applying === 0 && !this._applyFailed && !km.isExternal() && km._current !== null && km._current?.id === src?.id &&
                 global.backend.get_keymap_layout_group() === km._current?.groupIndex &&
                 km._currentKeymap?.model === km._xkbModel && km._currentKeymap?.options === km._xkbOptions.join(',');
-            return new GLib.Variant('(sssssb)', [src?.type ?? '', km._currentKeymap?.model ?? '',
-                km._current?.layout ?? '', km._current?.variant ?? '', km._currentKeymap?.options ?? '', applied]);
+            // the whole applied group (comma-separated layouts and variants) and the active group,
+            // so the host builds exactly Mutter's keymap
+            return new GLib.Variant('(sssssub)', [src?.type ?? '', km._currentKeymap?.model ?? '',
+                km._currentKeymap?.layouts ?? '', km._currentKeymap?.variants ?? '', km._currentKeymap?.options ?? '',
+                km._current?.groupIndex ?? 0, applied]);
         });
     }
 
