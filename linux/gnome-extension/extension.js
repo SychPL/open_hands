@@ -3,6 +3,7 @@
 // Shell state, input from other devices). Every method answers only the installed `oh` binary.
 
 import Gio from 'gi://Gio';
+import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -42,7 +43,7 @@ const IFACE = `<node>
     <method name="GetGuardState">
       <arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/>
       <arg type="b" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/>
-      <arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/>
+      <arg type="u" direction="out"/><arg type="u" direction="out"/>
     </method>
     <method name="Screenshot">
       <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/>
@@ -127,7 +128,6 @@ export default class OpenHandsExtension extends Extension {
         this._deviceCount = 0; // user events seen as a change of the last device (test only)
         this._focusGen = 0;
         this._elevatedFocus = 0; // focus moves to a window of another uid or without a PID
-        this._x11Focus = 0; // focus moves to an X11 (Xwayland) window
         this._guardGen = 0;
         this._layoutGen = 0;
         this._guard = '';
@@ -167,8 +167,6 @@ export default class OpenHandsExtension extends Extension {
                 const pid = w.get_pid();
                 if (!notElevated(pid, this._shell))
                     this._elevatedFocus++;
-                if (w.get_client_type() === Meta.WindowClientType.X11)
-                    this._x11Focus++;
             }
             this._focusGen++;
             this._dbus.emit_signal('FocusChanged', new GLib.Variant('(u)', [this._focusGen]));
@@ -409,24 +407,37 @@ export default class OpenHandsExtension extends Extension {
 
     WindowAtAsync([x, y], invocation) {
         this._serve(invocation, () => {
-            let actor = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
-            const top = actor;
-            while (actor && !(actor instanceof Meta.WindowActor))
-                actor = actor.get_parent();
-            if (actor)
-                return new GLib.Variant('(a{sv})', [this._windowInfo(actor.get_meta_window())]);
-            // not in a window: the desktop background, or Shell chrome above it
-            const background = top === global.stage || top instanceof Meta.BackgroundActor ||
+            // Shell chrome (top bar, dash, notifications, popups) lies above the window group; the
+            // pick does not always return a window's own actor (X11 windows), so the window is the
+            // topmost one at the point by stacking order
+            const top = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
+            const inWindows = top === global.window_group || global.window_group.contains(top);
+            const background = !top || top === global.stage || top instanceof Meta.BackgroundActor ||
                 Main.layoutManager._backgroundGroup?.contains?.(top);
-            return new GLib.Variant('(a{sv})', [background ? {} : {shell: new GLib.Variant('b', true)}]);
+            if (!inWindows && !background) {
+                return new GLib.Variant('(a{sv})', [{
+                    shell: new GLib.Variant('b', true),
+                    pick: new GLib.Variant('s', GObject.type_name(top.constructor.$gtype)),
+                }]);
+            }
+            const actors = global.get_window_actors();
+            for (let i = actors.length - 1; i >= 0; i--) {
+                const w = actors[i].get_meta_window();
+                if (!w || w.minimized || !actors[i].visible || !w.showing_on_its_workspace())
+                    continue;
+                const r = w.get_frame_rect();
+                if (x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height)
+                    return new GLib.Variant('(a{sv})', [this._windowInfo(w)]);
+            }
+            return new GLib.Variant('(a{sv})', [{}]);
         });
     }
 
     GetGuardStateAsync(_params, invocation) {
         this._serve(invocation, () => {
             const [locked, systemModal, shellGrab, shellKeyFocus, active] = this._guardState();
-            return new GLib.Variant('(bbbbbuuuuuu)', [locked, systemModal, shellGrab, shellKeyFocus, active,
-                this._guardGen, this._inputCount, this._focusGen, this._elevatedFocus, this._x11Focus, this._layoutGen]);
+            return new GLib.Variant('(bbbbbuuuuu)', [locked, systemModal, shellGrab, shellKeyFocus, active,
+                this._guardGen, this._inputCount, this._focusGen, this._elevatedFocus, this._layoutGen]);
         });
     }
 
